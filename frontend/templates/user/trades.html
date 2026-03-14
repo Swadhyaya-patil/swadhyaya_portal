@@ -1,0 +1,38 @@
+{% extends 'base.html' %}
+{% block title %}My Trades – Swadhyaya{% endblock %}
+{% block content %}
+<div class="container py-5">
+    <h4 class="text-white mb-4"><i class="bi bi-activity text-accent me-2"></i>Trade History</h4>
+    <div class="card">
+        <div class="table-responsive">
+            <table class="table table-hover mb-0">
+                <thead><tr>
+                    <th>Symbol</th><th>Qty</th><th>Buy Price</th><th>Sell Price</th><th>TSL</th><th>P&L</th><th>Status</th><th>Date</th>
+                </tr></thead>
+                <tbody>
+                {% for trade in trades %}
+                <tr>
+                    <td><strong class="text-white">{{ trade.symbol }}</strong></td>
+                    <td>{{ trade.quantity }}</td>
+                    <td>₹{{ trade.buy_price }}</td>
+                    <td>{{ '₹' + trade.sell_price|string if trade.sell_price else '—' }}</td>
+                    <td class="text-danger">₹{{ trade.current_tsl or '—' }}</td>
+                    <td class="{{ 'text-success' if (trade.pnl or 0) >= 0 else 'text-danger' }}">
+                        {{ ('+' if (trade.pnl or 0) >= 0 else '') + '₹' + "%.2f"|format(trade.pnl or 0) }}
+                    </td>
+                    <td>
+                        {% if trade.status.value == 'open' %}<span class="badge bg-success">Open</span>
+                        {% elif trade.status.value == 'closed' %}<span class="badge bg-secondary">Closed</span>
+                        {% else %}<span class="badge bg-warning">{{ trade.status.value|title }}</span>{% endif %}
+                    </td>
+                    <td class="text-muted small">{{ trade.opened_at.strftime('%d %b %Y') }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="8" class="text-center py-5 text-muted">No trades yet</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

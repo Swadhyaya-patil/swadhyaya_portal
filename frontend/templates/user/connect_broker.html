@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{% block title %}Connect Broker – Swadhyaya{% endblock %}
+{% block content %}
+<div class="container py-5">
+    <div class="col-lg-6 mx-auto">
+        <div class="d-flex align-items-center gap-3 mb-4">
+            <a href="{{ url_for('user.settings') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i></a>
+            <h4 class="text-white mb-0">Connect Broker Account</h4>
+        </div>
+        <div class="card p-4">
+            <div class="mb-4 p-3 rounded" style="background: rgba(245,158,11,0.1); border: 1px solid rgba(245,158,11,0.3);">
+                <i class="bi bi-shield-check text-warning me-2"></i>
+                <span class="text-muted small">Your credentials are encrypted using AES-256 and never stored in plaintext.</span>
+            </div>
+            <form method="POST" action="{{ url_for('user.connect_broker') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="mb-3">
+                    <label class="form-label text-muted">Broker</label>
+                    <select name="broker_name" class="form-select">
+                        {% for broker in brokers %}
+                        <option value="{{ broker }}">{{ broker|title }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label text-muted">Client ID <span class="text-danger">*</span></label>
+                    <input type="text" name="client_id" class="form-control" placeholder="Your broker client ID" required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label text-muted">API Key <span class="text-danger">*</span></label>
+                    <input type="password" name="api_key" class="form-control" placeholder="API key from broker dashboard" required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label text-muted">Trading Password <span class="text-danger">*</span></label>
+                    <input type="password" name="password" class="form-control" placeholder="Your trading password" required>
+                </div>
+                <div class="mb-4">
+                    <label class="form-label text-muted">TOTP Secret</label>
+                    <input type="password" name="totp_secret" class="form-control" placeholder="TOTP secret key (for 2FA)">
+                    <small class="text-muted">Found in your broker's API settings. Required for AngelOne.</small>
+                </div>
+                <button type="submit" class="btn btn-primary w-100">Connect Broker</button>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

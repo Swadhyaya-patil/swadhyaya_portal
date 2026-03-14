@@ -1,0 +1,199 @@
+"""
+Celery Tasks
+Scheduled trading operations
+"""
+from celery import Celery
+from celery.schedules import crontab
+import logging
+
+logger = logging.getLogger(__name__)
+
+
+def make_celery(app):
+    redis_url = app.config.get('REDIS_URL', 'redis://localhost:6379/0')
+    celery = Celery(
+        app.import_name,
+        broker=redis_url,
+        backend=redis_url
+    )
+    celery.conf.update(
+        broker_url=app.config.get('REDIS_URL', 'redis://localhost:6379/0'),
+        result_backend=app.config.get('REDIS_URL', 'redis://localhost:6379/0'),
+        timezone='Asia/Kolkata',
+        enable_utc=False,
+    )
+
+    # Beat schedule
+    celery.conf.beat_schedule = {
+        # Execute recommended trades at 9:15 AM IST on weekdays
+        'execute-trades-morning': {
+            'task': 'tasks.celery_tasks.execute_morning_trades',
+            'schedule': crontab(hour=9, minute=15, day_of_week='1-5'),
+        },
+        # Update TSL every 5 minutes during market hours
+        'update-trailing-stoploss': {
+            'task': 'tasks.celery_tasks.update_all_trailing_stops',
+            'schedule': crontab(minute='*/5', hour='9-15', day_of_week='1-5'),
+        },
+        # Daily portfolio analysis at 4 PM
+        'daily-portfolio-analysis': {
+            'task': 'tasks.celery_tasks.run_portfolio_analysis',
+            'schedule': crontab(hour=16, minute=0, day_of_week='1-5'),
+        },
+        # Daily reconciliation at 6 PM
+        'daily-reconciliation': {
+            'task': 'tasks.celery_tasks.reconcile_trades',
+            'schedule': crontab(hour=18, minute=0, day_of_week='1-5'),
+        },
+    }
+
+    class ContextTask(celery.Task):
+        def __call__(self, *args, **kwargs):
+            with app.app_context():
+                return self.run(*args, **kwargs)
+
+    celery.Task = ContextTask
+    return celery
+
+
+# These are registered after celery is created in main app
+def register_tasks(celery):
+
+    @celery.task(name='tasks.celery_tasks.execute_morning_trades', bind=True, max_retries=3)
+    def execute_morning_trades(self):
+        """Execute all pending recommendations for active auto-trading users."""
+        from app import db
+        from app.models import Recommendation, RecommendationStatus, User, BrokerAccount
+        from app.services.trade_engine import TradeExecutor
+        from app.models.trading import SchedulerJob
+        from datetime import datetime, date
+
+        job = SchedulerJob(job_name='execute_morning_trades', job_type='scheduled', status='running', started_at=datetime.utcnow())
+        db.session.add(job)
+        db.session.commit()
+
+        try:
+            # Get published recommendations active today
+            today = date.today()
+            recommendations = Recommendation.query.filter(
+                Recommendation.status == RecommendationStatus.PUBLISHED,
+                Recommendation.expiry_date >= today
+            ).all()
+
+            users_processed = 0
+            orders_placed = 0
+
+            for rec in recommendations:
+                # Find all auto-trading users with active broker accounts
+                users = User.query.filter_by(
+                    auto_trading_enabled=True,
+                    is_active=True
+                ).all()
+
+                for user in users:
+                    broker_account = BrokerAccount.query.filter_by(
+                        user_id=user.id,
+                        is_active=True,
+                        is_verified=True
+                    ).first()
+
+                    if not broker_account:
+                        continue
+
+                    try:
+                        executor = TradeExecutor(broker_account)
+                        order = executor.execute_recommendation(rec, user)
+                        if order:
+                            orders_placed += 1
+                    except Exception as e:
+                        logger.exception(f"Trade execution failed for user {user.id}, rec {rec.id}: {e}")
+
+                    users_processed += 1
+
+            job.status = 'completed'
+            job.completed_at = datetime.utcnow()
+            job.result = {'users_processed': users_processed, 'orders_placed': orders_placed}
+            db.session.commit()
+            logger.info(f"Morning trades completed: {orders_placed} orders placed")
+
+        except Exception as e:
+            job.status = 'failed'
+            job.error_message = str(e)
+            job.completed_at = datetime.utcnow()
+            db.session.commit()
+            logger.exception(f"Morning trade task failed: {e}")
+            raise self.retry(exc=e, countdown=60)
+
+    @celery.task(name='tasks.celery_tasks.update_all_trailing_stops', bind=True)
+    def update_all_trailing_stops(self):
+        """Update TSL for all open trades during market hours."""
+        from app import db
+        from app.models import Trade, TradeStatus, BrokerAccount
+        from app.services.trade_engine import TradeExecutor
+        from datetime import datetime
+
+        try:
+            open_trades = Trade.query.filter_by(status=TradeStatus.OPEN).all()
+            updated = 0
+
+            for trade in open_trades:
+                broker_account = BrokerAccount.query.filter_by(
+                    user_id=trade.user_id,
+                    is_active=True,
+                    is_verified=True
+                ).first()
+
+                if not broker_account:
+                    continue
+
+                try:
+                    executor = TradeExecutor(broker_account)
+                    if executor.update_trailing_stoploss(trade):
+                        updated += 1
+                except Exception as e:
+                    logger.exception(f"TSL update failed for trade {trade.id}: {e}")
+
+            logger.info(f"TSL update completed: {updated}/{len(open_trades)} updated")
+
+        except Exception as e:
+            logger.exception(f"TSL update task failed: {e}")
+
+    @celery.task(name='tasks.celery_tasks.run_portfolio_analysis', bind=True)
+    def run_portfolio_analysis(self):
+        """Run AI portfolio analysis for all users."""
+        from app import db
+        from app.models import User, BrokerAccount
+        from app.ai.portfolio import analyze_portfolio
+        from datetime import datetime, date
+
+        users = User.query.filter_by(is_active=True).all()
+        for user in users:
+            broker_account = BrokerAccount.query.filter_by(
+                user_id=user.id, is_active=True, is_verified=True
+            ).first()
+            if broker_account:
+                try:
+                    analyze_portfolio(user, broker_account)
+                except Exception as e:
+                    logger.exception(f"Portfolio analysis failed for user {user.id}: {e}")
+
+    @celery.task(name='tasks.celery_tasks.reconcile_trades', bind=True)
+    def reconcile_trades(self):
+        """Daily trade reconciliation - match broker records with DB."""
+        from app import db
+        from app.models import Order, OrderStatus
+        from datetime import datetime, date
+
+        # Find all PLACED orders from today - verify their status with broker
+        today_start = datetime.combine(date.today(), datetime.min.time())
+        placed_orders = Order.query.filter(
+            Order.status == OrderStatus.PLACED,
+            Order.placed_at >= today_start
+        ).all()
+
+        logger.info(f"Reconciling {len(placed_orders)} orders")
+        # TODO: check broker status for each order and update DB
+        # This is broker-specific and requires iterating through users' broker connections
+
+    return (execute_morning_trades, update_all_trailing_stops,
+            run_portfolio_analysis, reconcile_trades)

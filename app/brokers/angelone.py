@@ -1,0 +1,276 @@
+"""
+AngelOne Broker Implementation
+Uses SmartAPI (Angel Broking API)
+"""
+from app.brokers.base import (
+    BrokerInterface, OrderRequest, OrderResponse, Position, Holding
+)
+from typing import Optional, List, Dict, Any
+import logging
+import pyotp
+import time
+
+logger = logging.getLogger(__name__)
+
+
+class AngelOneBroker(BrokerInterface):
+    """
+    AngelOne (Angel Broking) broker integration using SmartAPI.
+    Install: pip install smartapi-python
+    """
+
+    BASE_URL = 'https://apiconnect.angelbroking.com'
+
+    def __init__(self, api_key: str, client_id: str, password: str, totp_secret: str):
+        self.api_key = api_key
+        self.client_id = client_id
+        self.password = password
+        self.totp_secret = totp_secret
+        self.smart_api = None
+        self.access_token = None
+        self.feed_token = None
+        self._authenticated = False
+
+    def authenticate(self) -> bool:
+        """Authenticate with AngelOne SmartAPI."""
+        try:
+            from SmartApi import SmartConnect
+            self.smart_api = SmartConnect(api_key=self.api_key)
+            totp = pyotp.TOTP(self.totp_secret).now()
+            data = self.smart_api.generateSession(
+                clientCode=self.client_id,
+                password=self.password,
+                totp=totp
+            )
+            if data.get('status') and data.get('data'):
+                self.access_token = data['data']['jwtToken']
+                self.feed_token = data['data']['feedToken']
+                self._authenticated = True
+                logger.info(f"AngelOne authenticated for client {self.client_id}")
+                return True
+            else:
+                logger.error(f"AngelOne auth failed: {data.get('message')}")
+                return False
+        except Exception as e:
+            logger.exception(f"AngelOne authentication error: {e}")
+            return False
+
+    def _ensure_authenticated(self):
+        if not self._authenticated:
+            if not self.authenticate():
+                raise Exception("AngelOne authentication failed")
+
+    def place_order(self, order: OrderRequest) -> OrderResponse:
+        """Place an order via AngelOne SmartAPI."""
+        self._ensure_authenticated()
+        try:
+            # Map product types
+            product_map = {
+                'DELIVERY': 'DELIVERY',
+                'INTRADAY': 'INTRADAY',
+                'MARGIN': 'MARGIN'
+            }
+            variety_map = {
+                'NORMAL': 'NORMAL',
+                'STOPLOSS': 'STOPLOSS',
+                'AMO': 'AMO'
+            }
+
+            order_params = {
+                'variety': variety_map.get(order.order_variety, 'NORMAL'),
+                'tradingsymbol': order.symbol,
+                'symboltoken': self._get_token(order.symbol, order.exchange),
+                'transactiontype': order.order_type,
+                'exchange': order.exchange,
+                'ordertype': 'MARKET' if order.price is None else 'LIMIT',
+                'producttype': product_map.get(order.product_type, 'DELIVERY'),
+                'duration': 'DAY',
+                'price': str(order.price) if order.price else '0',
+                'squareoff': '0',
+                'stoploss': '0',
+                'quantity': str(order.quantity),
+            }
+
+            if order.trigger_price:
+                order_params['triggerprice'] = str(order.trigger_price)
+
+            response = self.smart_api.placeOrder(order_params)
+            logger.info(f"AngelOne place_order response: {response}")
+
+            if response.get('status'):
+                return OrderResponse(
+                    success=True,
+                    broker_order_id=response.get('data', {}).get('orderid'),
+                    status='PLACED',
+                    message='Order placed successfully',
+                    raw_response=response
+                )
+            else:
+                return OrderResponse(
+                    success=False,
+                    broker_order_id=None,
+                    status='FAILED',
+                    message=response.get('message', 'Unknown error'),
+                    raw_response=response
+                )
+        except Exception as e:
+            logger.exception(f"AngelOne place_order error: {e}")
+            return OrderResponse(
+                success=False,
+                broker_order_id=None,
+                status='ERROR',
+                message=str(e)
+            )
+
+    def cancel_order(self, broker_order_id: str) -> OrderResponse:
+        self._ensure_authenticated()
+        try:
+            response = self.smart_api.cancelOrder(
+                order_id=broker_order_id,
+                variety='NORMAL'
+            )
+            if response.get('status'):
+                return OrderResponse(True, broker_order_id, 'CANCELLED', 'Order cancelled', response)
+            return OrderResponse(False, broker_order_id, 'FAILED', response.get('message', ''), response)
+        except Exception as e:
+            logger.exception(f"AngelOne cancel_order error: {e}")
+            return OrderResponse(False, broker_order_id, 'ERROR', str(e))
+
+    def modify_order(self, broker_order_id: str, quantity: int,
+                     price: float, trigger_price: Optional[float] = None) -> OrderResponse:
+        self._ensure_authenticated()
+        try:
+            params = {
+                'variety': 'NORMAL',
+                'orderid': broker_order_id,
+                'ordertype': 'LIMIT',
+                'producttype': 'DELIVERY',
+                'duration': 'DAY',
+                'price': str(price),
+                'quantity': str(quantity),
+                'tradingsymbol': '',
+                'symboltoken': '',
+                'exchange': 'NSE',
+            }
+            if trigger_price:
+                params['triggerprice'] = str(trigger_price)
+            response = self.smart_api.modifyOrder(params)
+            if response.get('status'):
+                return OrderResponse(True, broker_order_id, 'MODIFIED', 'Modified', response)
+            return OrderResponse(False, broker_order_id, 'FAILED', response.get('message', ''), response)
+        except Exception as e:
+            logger.exception(f"AngelOne modify_order error: {e}")
+            return OrderResponse(False, broker_order_id, 'ERROR', str(e))
+
+    def place_stoploss(self, symbol: str, exchange: str, quantity: int,
+                       trigger_price: float, limit_price: float) -> OrderResponse:
+        """Place a stoploss-limit sell order."""
+        order = OrderRequest(
+            symbol=symbol,
+            exchange=exchange,
+            order_type='SELL',
+            quantity=quantity,
+            price=limit_price,
+            trigger_price=trigger_price,
+            product_type='DELIVERY',
+            order_variety='STOPLOSS'
+        )
+        return self.place_order(order)
+
+    def get_order_status(self, broker_order_id: str) -> Dict[str, Any]:
+        self._ensure_authenticated()
+        try:
+            response = self.smart_api.individual_order_details(broker_order_id)
+            return response.get('data', {})
+        except Exception as e:
+            logger.exception(f"AngelOne get_order_status error: {e}")
+            return {}
+
+    def get_positions(self) -> List[Position]:
+        self._ensure_authenticated()
+        try:
+            response = self.smart_api.position()
+            positions = []
+            if response.get('status') and response.get('data'):
+                for p in response['data']:
+                    positions.append(Position(
+                        symbol=p.get('tradingsymbol', ''),
+                        exchange=p.get('exchange', 'NSE'),
+                        quantity=int(p.get('netqty', 0)),
+                        average_price=float(p.get('netprice', 0)),
+                        current_price=float(p.get('ltp', 0)),
+                        pnl=float(p.get('pnl', 0)),
+                        product_type=p.get('producttype', 'DELIVERY')
+                    ))
+            return positions
+        except Exception as e:
+            logger.exception(f"AngelOne get_positions error: {e}")
+            return []
+
+    def get_holdings(self) -> List[Holding]:
+        self._ensure_authenticated()
+        try:
+            response = self.smart_api.holding()
+            holdings = []
+            if response.get('status') and response.get('data'):
+                for h in response['data']:
+                    qty = int(h.get('quantity', 0))
+                    avg = float(h.get('averageprice', 0))
+                    ltp = float(h.get('ltp', 0))
+                    holdings.append(Holding(
+                        symbol=h.get('tradingsymbol', ''),
+                        exchange=h.get('exchange', 'NSE'),
+                        quantity=qty,
+                        average_price=avg,
+                        current_value=qty * ltp,
+                        pnl=(ltp - avg) * qty
+                    ))
+            return holdings
+        except Exception as e:
+            logger.exception(f"AngelOne get_holdings error: {e}")
+            return []
+
+    def get_ltp(self, symbol: str, exchange: str) -> Optional[float]:
+        self._ensure_authenticated()
+        try:
+            token = self._get_token(symbol, exchange)
+            data = self.smart_api.ltpData(exchange, symbol, token)
+            if data.get('status') and data.get('data'):
+                return float(data['data'].get('ltp', 0))
+            return None
+        except Exception as e:
+            logger.exception(f"AngelOne get_ltp error: {e}")
+            return None
+
+    def get_funds(self) -> Dict[str, float]:
+        self._ensure_authenticated()
+        try:
+            response = self.smart_api.rmsLimit()
+            if response.get('status') and response.get('data'):
+                d = response['data']
+                return {
+                    'available_cash': float(d.get('availablecash', 0)),
+                    'used_margin': float(d.get('utilisedmargin', 0)),
+                    'net': float(d.get('net', 0))
+                }
+            return {}
+        except Exception as e:
+            logger.exception(f"AngelOne get_funds error: {e}")
+            return {}
+
+    def _get_token(self, symbol: str, exchange: str) -> str:
+        """
+        Get instrument token for a symbol.
+        In production, maintain a local cache of symbol->token mappings
+        downloaded from AngelOne's instrument list.
+        """
+        # Placeholder - in production load from instruments file
+        # Download from: https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json
+        token_cache = {
+            'RELIANCE': '2885',
+            'INFY': '1594',
+            'TCS': '11536',
+            'HDFCBANK': '1333',
+            'SBIN': '3045',
+        }
+        return token_cache.get(symbol, '0')

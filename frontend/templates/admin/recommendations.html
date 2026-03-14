@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% block title %}Recommendations – Admin{% endblock %}
+{% block content %}
+<div class="container py-5">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h4 class="text-white"><i class="bi bi-graph-up text-accent me-2"></i>Recommendations</h4>
+        <a href="{{ url_for('admin.new_recommendation') }}" class="btn btn-primary">
+            <i class="bi bi-plus-lg me-1"></i>New Recommendation
+        </a>
+    </div>
+    <div class="card">
+        <div class="table-responsive">
+            <table class="table table-hover mb-0">
+                <thead><tr>
+                    <th>Symbol</th><th>Entry</th><th>Target</th><th>SL</th><th>TSL%</th><th>Risk</th><th>Status</th><th>Published</th><th>Actions</th>
+                </tr></thead>
+                <tbody>
+                {% for rec in recommendations %}
+                <tr>
+                    <td><strong class="text-white">{{ rec.symbol }}</strong></td>
+                    <td>₹{{ rec.entry_price }}</td>
+                    <td class="text-success">₹{{ rec.target_price }}</td>
+                    <td class="text-danger">₹{{ rec.stop_loss }}</td>
+                    <td>{{ rec.trailing_stop_pct }}%</td>
+                    <td><span class="badge badge-{{ rec.risk_category.value }}">{{ rec.risk_category.value|title }}</span></td>
+                    <td>
+                        {% if rec.status.value == 'published' %}<span class="badge bg-success">Published</span>
+                        {% elif rec.status.value == 'draft' %}<span class="badge bg-secondary">Draft</span>
+                        {% elif rec.status.value == 'expired' %}<span class="badge bg-warning">Expired</span>
+                        {% else %}<span class="badge bg-danger">{{ rec.status.value|title }}</span>{% endif %}
+                    </td>
+                    <td class="text-muted small">{{ rec.publish_date.strftime('%d %b %Y') if rec.publish_date else '—' }}</td>
+                    <td>
+                        <div class="d-flex gap-1">
+                        {% if rec.status.value == 'draft' %}
+                        <a href="{{ url_for('admin.edit_recommendation', rec_id=rec.id) }}" class="btn btn-sm btn-outline-secondary" title="Edit"><i class="bi bi-pencil"></i></a>
+                        <form method="POST" action="{{ url_for('admin.publish_recommendation', rec_id=rec.id) }}" class="d-inline">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn btn-sm btn-success" title="Publish"><i class="bi bi-broadcast"></i></button>
+                        </form>
+                        <form method="POST" action="{{ url_for('admin.delete_recommendation', rec_id=rec.id) }}" class="d-inline" onsubmit="return confirm('Delete this recommendation?')">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
+                        </form>
+                        {% endif %}
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

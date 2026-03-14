@@ -1,0 +1,119 @@
+{% extends 'base.html' %}
+{% block title %}Settings – Swadhyaya{% endblock %}
+{% block content %}
+<div class="container py-5">
+    <h4 class="text-white mb-4"><i class="bi bi-gear text-accent me-2"></i>Account Settings</h4>
+    <div class="row g-4">
+        <!-- Profile -->
+        <div class="col-lg-8">
+            <div class="card p-4 mb-4">
+                <h6 class="text-white mb-4"><i class="bi bi-person me-2 text-accent"></i>Profile Information</h6>
+                <form method="POST">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="action" value="update_profile">
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label text-muted">Full Name</label>
+                            <input type="text" name="full_name" class="form-control" value="{{ current_user.full_name or '' }}">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted">Phone</label>
+                            <input type="tel" name="phone" class="form-control" value="{{ current_user.phone or '' }}">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted">Email</label>
+                            <input type="email" class="form-control" value="{{ current_user.email }}" disabled>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label text-muted">Telegram Chat ID</label>
+                            <input type="text" name="telegram_chat_id" class="form-control" value="{{ current_user.telegram_chat_id or '' }}" placeholder="e.g. 123456789">
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label text-muted d-block mb-2">Notification Preferences</label>
+                            <div class="form-check form-check-inline">
+                                <input class="form-check-input" type="checkbox" name="notify_telegram" id="ntg" {{ 'checked' if current_user.notify_telegram }}>
+                                <label class="form-check-label text-muted" for="ntg"><i class="bi bi-telegram me-1"></i>Telegram</label>
+                            </div>
+                            <div class="form-check form-check-inline">
+                                <input class="form-check-input" type="checkbox" name="notify_email" id="nem" {{ 'checked' if current_user.notify_email }}>
+                                <label class="form-check-label text-muted" for="nem"><i class="bi bi-envelope me-1"></i>Email</label>
+                            </div>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary mt-3">Save Changes</button>
+                </form>
+            </div>
+
+            <!-- Change Password -->
+            <div class="card p-4 mb-4">
+                <h6 class="text-white mb-4"><i class="bi bi-lock me-2 text-accent"></i>Change Password</h6>
+                <form method="POST">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="action" value="change_password">
+                    <div class="row g-3">
+                        <div class="col-12"><input type="password" name="current_password" class="form-control" placeholder="Current password" required></div>
+                        <div class="col-md-6"><input type="password" name="new_password" class="form-control" placeholder="New password (min 8 chars)" required minlength="8"></div>
+                        <div class="col-md-6"><input type="password" name="confirm_password" class="form-control" placeholder="Confirm new password" required></div>
+                    </div>
+                    <button type="submit" class="btn btn-outline-warning mt-3">Update Password</button>
+                </form>
+            </div>
+
+            <!-- Broker Accounts -->
+            <div class="card p-4">
+                <div class="d-flex justify-content-between align-items-center mb-4">
+                    <h6 class="text-white mb-0"><i class="bi bi-plug me-2 text-accent"></i>Broker Accounts</h6>
+                    <a href="{{ url_for('user.connect_broker') }}" class="btn btn-sm btn-primary">Connect Broker</a>
+                </div>
+                {% set broker_accounts = current_user.broker_accounts.filter_by(is_active=True).all() %}
+                {% if broker_accounts %}
+                {% for account in broker_accounts %}
+                <div class="d-flex justify-content-between align-items-center p-3 rounded mb-2" style="background: rgba(255,255,255,0.03); border: 1px solid var(--border);">
+                    <div>
+                        <strong class="text-white">{{ account.broker_name.value|title }}</strong>
+                        <span class="text-muted ms-2 small">{{ account.client_id }}</span>
+                        {% if account.is_verified %}<span class="badge bg-success ms-2">Verified</span>{% endif %}
+                    </div>
+                    <form method="POST" action="{{ url_for('user.disconnect_broker', account_id=account.id) }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="btn btn-sm btn-outline-danger">Disconnect</button>
+                    </form>
+                </div>
+                {% endfor %}
+                {% else %}
+                <p class="text-muted">No broker accounts connected.</p>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- Sidebar: Auto-trading toggle -->
+        <div class="col-lg-4">
+            <div class="card p-4 mb-4">
+                <h6 class="text-white mb-3"><i class="bi bi-robot text-accent me-2"></i>Auto-Trading</h6>
+                <p class="text-muted small">When enabled, trades will be executed automatically at 9:15 AM for all active recommendations.</p>
+                <form method="POST">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="action" value="toggle_autotrading">
+                    <button type="submit" class="btn w-100 {{ 'btn-danger' if current_user.auto_trading_enabled else 'btn-success' }}">
+                        <i class="bi {{ 'bi-pause-circle' if current_user.auto_trading_enabled else 'bi-play-circle' }} me-2"></i>
+                        {{ 'Disable Auto-Trading' if current_user.auto_trading_enabled else 'Enable Auto-Trading' }}
+                    </button>
+                </form>
+                <div class="mt-3 p-3 rounded small" style="background: rgba(245,158,11,0.1); color: #f59e0b;">
+                    <i class="bi bi-exclamation-triangle me-1"></i>
+                    Auto-trading requires a verified broker account.
+                </div>
+            </div>
+            <div class="card p-4">
+                <h6 class="text-white mb-3">Account Info</h6>
+                <div class="text-muted small">
+                    <div class="mb-2"><span class="text-muted">Username:</span> <span class="text-white ms-2">{{ current_user.username }}</span></div>
+                    <div class="mb-2"><span class="text-muted">Role:</span> <span class="badge bg-secondary ms-2">{{ current_user.role.value }}</span></div>
+                    <div class="mb-2"><span class="text-muted">Member since:</span> <span class="text-white ms-2">{{ current_user.created_at.strftime('%d %b %Y') }}</span></div>
+                    <div><span class="text-muted">Last login:</span> <span class="text-white ms-2">{{ current_user.last_login.strftime('%d %b %Y %H:%M') if current_user.last_login else '—' }}</span></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

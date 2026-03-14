@@ -1,0 +1,243 @@
+{% extends 'base.html' %}
+{% block title %}Swadhyaya – AI-Powered Trading for Indian Markets{% endblock %}
+
+{% block extra_css %}
+<style>
+.hero { padding: 100px 0 80px; background: radial-gradient(ellipse at 50% 0%, rgba(99,102,241,0.15) 0%, transparent 70%); }
+.hero h1 { font-family: 'Space Grotesk', sans-serif; font-size: clamp(2.5rem, 5vw, 4rem); font-weight: 700; line-height: 1.15; }
+.hero .subtitle { font-size: 1.25rem; color: var(--muted); max-width: 600px; }
+.badge-pill { background: rgba(99,102,241,0.15); color: var(--accent-light); padding: 0.4rem 1rem; border-radius: 50px; font-size: 0.85rem; border: 1px solid rgba(99,102,241,0.3); display: inline-block; margin-bottom: 1.5rem; }
+.feature-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 16px; padding: 2rem; transition: transform 0.2s, border-color 0.2s; }
+.feature-card:hover { transform: translateY(-4px); border-color: var(--accent); }
+.feature-icon { width: 56px; height: 56px; border-radius: 14px; display: flex; align-items: center; justify-content: center; font-size: 1.5rem; margin-bottom: 1rem; }
+.step-card { background: linear-gradient(135deg, var(--card-bg), #1a2744); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; }
+.step-num { width: 36px; height: 36px; background: var(--accent); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 0.9rem; flex-shrink: 0; }
+.pricing-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 16px; padding: 2.5rem; }
+.pricing-card.featured { border-color: var(--accent); background: linear-gradient(135deg, #1e293b, #1a1f3a); }
+.pricing-card .price { font-family: 'Space Grotesk', sans-serif; font-size: 3rem; font-weight: 700; }
+.testimonial { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; }
+.section-title { font-family: 'Space Grotesk', sans-serif; font-size: clamp(1.8rem, 3vw, 2.5rem); font-weight: 700; }
+.ticker-badge { background: rgba(16,185,129,0.1); border: 1px solid rgba(16,185,129,0.3); color: #10b981; padding: 0.3rem 0.8rem; border-radius: 6px; font-size: 0.85rem; font-weight: 600; }
+</style>
+{% endblock %}
+
+{% block content %}
+
+<!-- Hero -->
+<section class="hero">
+    <div class="container">
+        <div class="row align-items-center g-5">
+            <div class="col-lg-6">
+                <div class="badge-pill"><i class="bi bi-robot me-2"></i>AI-Powered Trading Platform</div>
+                <h1 class="text-white mb-4">Trade Smarter with <span class="text-accent">AI-Driven</span> Stock Insights</h1>
+                <p class="subtitle mb-4">Automated stock recommendations, one-click execution, and intelligent trailing stop-loss management for NSE & BSE markets.</p>
+                <div class="d-flex flex-wrap gap-3">
+                    <a href="{{ url_for('auth.register') }}" class="btn btn-primary btn-lg px-5">Start Free Trial</a>
+                    <a href="#how-it-works" class="btn btn-outline-secondary btn-lg px-5">How It Works</a>
+                </div>
+                <div class="mt-4 d-flex flex-wrap gap-3">
+                    <span class="ticker-badge">INFY +3.2%</span>
+                    <span class="ticker-badge">RELIANCE +1.8%</span>
+                    <span class="ticker-badge">TCS +2.4%</span>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="card p-4">
+                    <div class="card-body p-0">
+                        <div class="d-flex align-items-center mb-3">
+                            <span class="badge bg-success me-2">LIVE</span>
+                            <span class="text-muted small">Latest Recommendation</span>
+                        </div>
+                        <h4 class="text-white mb-1">INFY <span class="text-muted fw-normal fs-6">NSE</span></h4>
+                        <div class="row g-3 mt-1">
+                            <div class="col-6"><div class="text-muted small">Entry Price</div><div class="fw-bold text-white">₹1,445</div></div>
+                            <div class="col-6"><div class="text-muted small">Target</div><div class="fw-bold text-success">₹1,580</div></div>
+                            <div class="col-6"><div class="text-muted small">Stop Loss</div><div class="fw-bold text-danger">₹1,380</div></div>
+                            <div class="col-6"><div class="text-muted small">TSL</div><div class="fw-bold text-warning">5%</div></div>
+                        </div>
+                        <div class="mt-3 p-3 rounded" style="background: rgba(99,102,241,0.1);">
+                            <small class="text-muted">AI Analysis: Strong Q3 results, IT sector tailwind, breakout above 200-DMA confirmed.</small>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- What We Offer -->
+<section class="py-6" id="features" style="padding: 80px 0;">
+    <div class="container">
+        <div class="text-center mb-5">
+            <div class="badge-pill mb-3"><i class="bi bi-stars me-2"></i>Platform Features</div>
+            <h2 class="section-title text-white">Everything You Need to Trade Confidently</h2>
+        </div>
+        <div class="row g-4">
+            {% set features = [
+                ('bi-robot', '#6366f1', 'rgba(99,102,241,0.15)', 'AI Stock Recommendations', 'Our AI analyzes technical indicators, historical patterns, and market momentum to identify high-probability trades before the market opens.'),
+                ('bi-lightning-charge-fill', '#f59e0b', 'rgba(245,158,11,0.15)', 'Automated Execution', 'Trades execute automatically at 9:15 AM IST via your connected broker. No manual intervention needed — ever.'),
+                ('bi-shield-check', '#10b981', 'rgba(16,185,129,0.15)', 'Trailing Stop-Loss', 'Dynamic TSL automatically rises as stock price increases, locking in profits while protecting your capital from sudden drops.'),
+                ('bi-bell-fill', '#ef4444', 'rgba(239,68,68,0.15)', 'Real-Time Alerts', 'Get notified instantly on Telegram when a trade executes, TSL updates, or target is reached.'),
+                ('bi-pie-chart-fill', '#8b5cf6', 'rgba(139,92,246,0.15)', 'Portfolio Analytics', 'AI-powered sector analysis, concentration risk detection, and diversification suggestions updated daily.'),
+                ('bi-plug-fill', '#06b6d4', 'rgba(6,182,212,0.15)', 'Multi-Broker Support', 'Connect AngelOne today. Zerodha and Upstox integrations coming soon — all in one platform.'),
+            ] %}
+            {% for icon, color, bg, title, desc in features %}
+            <div class="col-md-6 col-lg-4">
+                <div class="feature-card h-100">
+                    <div class="feature-icon" style="background: {{ bg }}; color: {{ color }};">
+                        <i class="bi {{ icon }}"></i>
+                    </div>
+                    <h5 class="text-white mb-2">{{ title }}</h5>
+                    <p class="text-muted mb-0">{{ desc }}</p>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</section>
+
+<!-- How It Works -->
+<section style="padding: 80px 0; background: rgba(99,102,241,0.03);" id="how-it-works">
+    <div class="container">
+        <div class="text-center mb-5">
+            <h2 class="section-title text-white">How AI Identifies Stocks</h2>
+            <p class="text-muted">A rigorous multi-layered analysis process</p>
+        </div>
+        <div class="row g-4">
+            {% for step, title, desc in [
+                ('01', 'Technical Screening', 'Scans 1,500+ NSE stocks daily for RSI, MACD, Bollinger Bands, volume surge, and price action patterns.'),
+                ('02', 'Fundamental Filter', 'Filters for companies with strong P&L, low debt, and sector tailwinds using financial data APIs.'),
+                ('03', 'Historical Backtesting', 'Each signal is backtested against 5 years of historical data to validate win rate and risk/reward ratio.'),
+                ('04', 'AI Scoring', 'Signals are scored by ML model trained on 10,000+ historical trades. Only high-confidence picks are published.'),
+                ('05', 'Risk Calibration', 'Stop-loss and trailing SL percentages are dynamically calculated based on ATR and recent volatility.'),
+                ('06', 'Auto-Execution', 'Final recommendation is sent to users with pre-calculated entry, target, and TSL — auto-traded next morning.'),
+            ] %}
+            <div class="col-md-6 col-lg-4">
+                <div class="step-card h-100">
+                    <div class="d-flex align-items-start gap-3">
+                        <div class="step-num">{{ step }}</div>
+                        <div>
+                            <h6 class="text-white mb-2">{{ title }}</h6>
+                            <p class="text-muted mb-0 small">{{ desc }}</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</section>
+
+<!-- Pricing -->
+<section style="padding: 80px 0;" id="pricing">
+    <div class="container">
+        <div class="text-center mb-5">
+            <h2 class="section-title text-white">Simple, Transparent Pricing</h2>
+            <p class="text-muted">No hidden fees. Cancel anytime.</p>
+        </div>
+        <div class="row g-4 justify-content-center">
+            <div class="col-md-4">
+                <div class="pricing-card h-100">
+                    <h5 class="text-muted text-uppercase small mb-3">Starter</h5>
+                    <div class="price text-white">₹999<span class="fs-5 text-muted">/mo</span></div>
+                    <p class="text-muted mt-2 mb-4">For individuals starting their trading journey</p>
+                    <ul class="list-unstyled text-muted">
+                        <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>3 recommendations/month</li>
+                        <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>Manual execution</li>
+                        <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>Telegram alerts</li>
+                        <li class="mb-2"><i class="bi bi-x-circle text-secondary me-2"></i>Auto-trading</li>
+                        <li class="mb-2"><i class="bi bi-x-circle text-secondary me-2"></i>Portfolio AI</li>
+                    </ul>
+                    <a href="{{ url_for('auth.register') }}" class="btn btn-outline-secondary w-100 mt-3">Get Started</a>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="pricing-card featured h-100">
+                    <div class="d-flex justify-content-between align-items-start mb-3">
+                        <h5 class="text-muted text-uppercase small">Pro</h5>
+                        <span class="badge bg-primary">Most Popular</span>
+                    </div>
+                    <div class="price text-white">₹2,499<span class="fs-5 text-muted">/mo</span></div>
+                    <p class="text-muted mt-2 mb-4">Full automation for serious traders</p>
+                    <ul class="list-unstyled text-muted">
+                        <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>Unlimited recommendations</li>
+                        <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i><strong class="text-white">Auto-trading enabled</strong></li>
+                        <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>Trailing stop-loss automation</li>
+                        <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>Portfolio AI analysis</li>
+                        <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>Priority support</li>
+                    </ul>
+                    <a href="{{ url_for('auth.register') }}" class="btn btn-primary w-100 mt-3">Start Free Trial</a>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="pricing-card h-100">
+                    <h5 class="text-muted text-uppercase small mb-3">Elite</h5>
+                    <div class="price text-white">₹4,999<span class="fs-5 text-muted">/mo</span></div>
+                    <p class="text-muted mt-2 mb-4">For high-volume traders and family offices</p>
+                    <ul class="list-unstyled text-muted">
+                        <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>Everything in Pro</li>
+                        <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>Multiple broker accounts</li>
+                        <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>Custom risk profiles</li>
+                        <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>Dedicated account manager</li>
+                        <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>Early access to AI features</li>
+                    </ul>
+                    <a href="#contact" class="btn btn-outline-secondary w-100 mt-3">Contact Us</a>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- Testimonials -->
+<section style="padding: 80px 0; background: rgba(99,102,241,0.03);">
+    <div class="container">
+        <div class="text-center mb-5">
+            <h2 class="section-title text-white">Trusted by Traders Across India</h2>
+        </div>
+        <div class="row g-4">
+            {% for name, city, text, return_ in [
+                ('Rajesh M.', 'Mumbai', 'The TSL automation alone saved me from a 15% loss in HDFC Bank. The system updated my stop loss every 5 minutes — exactly what I needed.', '+22% this quarter'),
+                ('Priya S.', 'Bengaluru', 'As a working professional, I never had time to monitor markets. Swadhyaya handles everything automatically. My portfolio is up 18% in 6 months.', '+18% in 6 months'),
+                ('Anil K.', 'Hyderabad', 'The AI analysis correctly identified the IT sector rally 3 weeks before it happened. Absolutely impressed with the signal quality.', '3 consecutive wins'),
+            ] %}
+            <div class="col-md-4">
+                <div class="testimonial h-100">
+                    <div class="mb-3"><i class="bi bi-star-fill text-warning"></i><i class="bi bi-star-fill text-warning"></i><i class="bi bi-star-fill text-warning"></i><i class="bi bi-star-fill text-warning"></i><i class="bi bi-star-fill text-warning"></i></div>
+                    <p class="text-muted mb-4">"{{ text }}"</p>
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="fw-bold text-white">{{ name }}</div>
+                            <small class="text-muted">{{ city }}</small>
+                        </div>
+                        <span class="badge bg-success">{{ return_ }}</span>
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</section>
+
+<!-- Disclaimer / T&C snippet -->
+<section style="padding: 60px 0;" id="contact">
+    <div class="container">
+        <div class="row g-4">
+            <div class="col-md-8">
+                <div class="card p-4">
+                    <h5 class="text-white mb-3"><i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>Risk Disclaimer</h5>
+                    <p class="text-muted small mb-0">Trading in equity markets involves substantial risk. Swadhyaya provides AI-assisted recommendations for informational purposes only and does not guarantee returns. Past performance is not indicative of future results. Please consult a SEBI-registered investment advisor before making investment decisions. By using this platform you agree to our full <a href="#" class="text-accent">Terms & Conditions</a> and acknowledge the risks involved.</p>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card p-4">
+                    <h5 class="text-white mb-3"><i class="bi bi-envelope-fill text-accent me-2"></i>Contact</h5>
+                    <p class="text-muted mb-2"><i class="bi bi-envelope me-2"></i>support@swadhyaya.in</p>
+                    <p class="text-muted mb-2"><i class="bi bi-telegram me-2"></i>t.me/swadhyaya_trading</p>
+                    <p class="text-muted mb-0"><i class="bi bi-clock me-2"></i>Mon–Fri, 9AM–6PM IST</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+{% endblock %}

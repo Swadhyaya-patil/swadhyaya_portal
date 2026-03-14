@@ -1,0 +1,35 @@
+{% extends 'base.html' %}
+{% block title %}Users – Admin{% endblock %}
+{% block content %}
+<div class="container py-5">
+    <h4 class="text-white mb-4"><i class="bi bi-people text-accent me-2"></i>User Management</h4>
+    <div class="card">
+        <div class="table-responsive">
+            <table class="table table-hover mb-0">
+                <thead><tr><th>ID</th><th>Username</th><th>Email</th><th>Role</th><th>Auto-Trade</th><th>Status</th><th>Joined</th><th>Action</th></tr></thead>
+                <tbody>
+                {% for user in users %}
+                <tr>
+                    <td class="text-muted">{{ user.id }}</td>
+                    <td class="text-white">{{ user.username }}</td>
+                    <td class="text-muted">{{ user.email }}</td>
+                    <td><span class="badge {{ 'bg-warning' if user.role.value == 'admin' else 'bg-secondary' }}">{{ user.role.value }}</span></td>
+                    <td>{% if user.auto_trading_enabled %}<span class="badge bg-success">ON</span>{% else %}<span class="badge bg-secondary">OFF</span>{% endif %}</td>
+                    <td>{% if user.is_active %}<span class="badge bg-success">Active</span>{% else %}<span class="badge bg-danger">Inactive</span>{% endif %}</td>
+                    <td class="text-muted small">{{ user.created_at.strftime('%d %b %Y') }}</td>
+                    <td>
+                        <form method="POST" action="{{ url_for('admin.toggle_user', user_id=user.id) }}" class="d-inline">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn btn-sm {{ 'btn-outline-danger' if user.is_active else 'btn-outline-success' }}">
+                                {{ 'Deactivate' if user.is_active else 'Activate' }}
+                            </button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

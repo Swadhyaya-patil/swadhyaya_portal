@@ -1,0 +1,70 @@
+{% extends 'base.html' %}
+{% block title %}Edit Recommendation – Admin{% endblock %}
+{% block content %}
+<div class="container py-5">
+    <div class="col-lg-8 mx-auto">
+        <div class="d-flex align-items-center gap-3 mb-4">
+            <a href="{{ url_for('admin.recommendations') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i></a>
+            <h4 class="text-white mb-0">Edit Recommendation — {{ rec.symbol }}</h4>
+        </div>
+        <div class="card p-4">
+            <form method="POST" action="{{ url_for('admin.edit_recommendation', rec_id=rec.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label text-muted">Symbol</label>
+                        <input type="text" name="symbol" class="form-control" value="{{ rec.symbol }}" required style="text-transform:uppercase;">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label text-muted">Exchange</label>
+                        <select name="exchange" class="form-select">
+                            <option {{ 'selected' if rec.exchange == 'NSE' }}>NSE</option>
+                            <option {{ 'selected' if rec.exchange == 'BSE' }}>BSE</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label text-muted">Entry Price (₹)</label>
+                        <input type="number" name="entry_price" class="form-control" step="0.05" value="{{ rec.entry_price }}" required>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label text-muted">Target Price (₹)</label>
+                        <input type="number" name="target_price" class="form-control" step="0.05" value="{{ rec.target_price }}" required>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label text-muted">Stop Loss (₹)</label>
+                        <input type="number" name="stop_loss" class="form-control" step="0.05" value="{{ rec.stop_loss }}" required>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label text-muted">Trailing SL %</label>
+                        <input type="number" name="trailing_stop_pct" class="form-control" step="0.5" value="{{ rec.trailing_stop_pct }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label text-muted">Quantity</label>
+                        <input type="number" name="quantity" class="form-control" value="{{ rec.quantity_suggested or 1 }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label text-muted">Risk Category</label>
+                        <select name="risk_category" class="form-select">
+                            {% for rc in risk_categories %}
+                            <option value="{{ rc }}" {{ 'selected' if rc == rec.risk_category.value }}>{{ rc|title }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label text-muted">Expiry Date</label>
+                        <input type="date" name="expiry_date" class="form-control" value="{{ rec.expiry_date.strftime('%Y-%m-%d') if rec.expiry_date else '' }}" required>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label text-muted">Reasoning</label>
+                        <textarea name="reasoning" class="form-control" rows="5">{{ rec.reasoning or '' }}</textarea>
+                    </div>
+                </div>
+                <div class="mt-4 d-flex gap-3">
+                    <button type="submit" class="btn btn-primary px-5">Update</button>
+                    <a href="{{ url_for('admin.recommendations') }}" class="btn btn-outline-secondary">Cancel</a>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
