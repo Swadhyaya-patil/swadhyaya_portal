@@ -42,6 +42,11 @@
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
                         </form>
+                        {% elif rec.status.value == 'published' %}
+                        <form method="POST" action="{{ url_for('admin.cancel_recommendation', rec_id=rec.id) }}" class="d-inline" onsubmit="return confirm('Cancel this recommendation? No new trades will be placed for it. Open trades are not closed.')">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn btn-sm btn-outline-warning" title="Cancel"><i class="bi bi-x-circle"></i></button>
+                        </form>
                         {% endif %}
                         </div>
                     </td>

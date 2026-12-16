@@ -8,8 +8,11 @@ from app.models import (
     BrokerAccount, Recommendation, Order, Trade, PortfolioSnapshot,
     RecommendationStatus, TradeStatus, BrokerName
 )
-from app.brokers.factory import encrypt_credential
+from app.brokers.factory import encrypt_credential, get_broker, SUPPORTED_BROKERS
 from datetime import datetime, date
+import logging
+
+logger = logging.getLogger(__name__)
 
 user_bp = Blueprint('user', __name__)
 
@@ -101,9 +104,9 @@ def settings():
             flash(f'Auto-trading {status}.', 'success')
 
         elif action == 'change_password':
-            current_pass = request.form.get('current_password')
-            new_pass = request.form.get('new_password')
-            confirm = request.form.get('confirm_password')
+            current_pass = request.form.get('current_password') or ''
+            new_pass = request.form.get('new_password') or ''
+            confirm = request.form.get('confirm_password') or ''
 
             if not current_user.check_password(current_pass):
                 flash('Current password is incorrect.', 'danger')
@@ -134,34 +137,53 @@ def connect_broker():
         try:
             broker_name = BrokerName(broker_name_str)
         except ValueError:
-            flash('Invalid broker selected.', 'danger')
+            broker_name = None
+        if broker_name not in SUPPORTED_BROKERS:
+            flash('Invalid or unsupported broker selected.', 'danger')
             return redirect(url_for('user.connect_broker'))
 
-        # Check if already connected
-        existing = BrokerAccount.query.filter_by(
+        if not client_id:
+            flash('Client ID is required.', 'danger')
+            return redirect(url_for('user.connect_broker'))
+
+        account = BrokerAccount.query.filter_by(
             user_id=current_user.id,
             broker_name=broker_name
         ).first()
-        if existing:
-            flash(f'Already connected to {broker_name_str.title()}.', 'warning')
+        if account and account.is_active:
+            flash(f'Already connected to {broker_name_str.title()}. Disconnect it first to change credentials.', 'warning')
             return redirect(url_for('user.settings'))
 
-        account = BrokerAccount(
-            user_id=current_user.id,
-            broker_name=broker_name,
-            client_id=client_id,
-            encrypted_api_key=encrypt_credential(api_key) if api_key else None,
-            encrypted_password=encrypt_credential(password) if password else None,
-            encrypted_totp_secret=encrypt_credential(totp_secret) if totp_secret else None,
-            is_active=True
-        )
-        db.session.add(account)
+        if account is None:
+            # A disconnected account is reused, because (user_id, broker_name) is unique.
+            account = BrokerAccount(user_id=current_user.id, broker_name=broker_name)
+            db.session.add(account)
+
+        account.client_id = client_id
+        account.encrypted_api_key = encrypt_credential(api_key) if api_key else None
+        account.encrypted_password = encrypt_credential(password) if password else None
+        account.encrypted_totp_secret = encrypt_credential(totp_secret) if totp_secret else None
+        account.encrypted_access_token = None
+        account.token_expiry = None
+        account.is_active = True
+        account.is_verified = False
         db.session.commit()
 
-        flash(f'{broker_name_str.title()} broker connected successfully.', 'success')
+        # Log in to the broker once, so that scheduled jobs (which require a
+        # verified account) will trade for this user.
+        try:
+            get_broker(account)
+            account.is_verified = True
+            db.session.commit()
+            flash(f'{broker_name_str.title()} broker connected and verified.', 'success')
+        except Exception as e:
+            logger.warning(f'Broker verification failed for user {current_user.id}: {e}')
+            flash(f'{broker_name_str.title()} credentials saved, but login to the broker failed. '
+                  'Auto-trading will not run until the account is verified. '
+                  'Check your credentials, then disconnect and connect again.', 'warning')
         return redirect(url_for('user.settings'))
 
-    return render_template('user/connect_broker.html', brokers=[b.value for b in BrokerName])
+    return render_template('user/connect_broker.html', brokers=[b.value for b in BrokerName if b in SUPPORTED_BROKERS])
 
 
 @user_bp.route('/broker/<int:account_id>/disconnect', methods=['POST'])

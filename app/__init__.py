@@ -78,6 +78,7 @@ def create_app(config_name=None):
             db.session.execute(db.text('SELECT 1'))
             return jsonify({'status': 'ok'})
         except Exception:
-            return jsonify({'status': 'ok'})
+            app.logger.exception('Health check: database unreachable')
+            return jsonify({'status': 'error', 'database': 'unreachable'}), 503
 
     return app
