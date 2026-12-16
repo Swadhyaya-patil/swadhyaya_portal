@@ -18,12 +18,14 @@
                     <td>{% if user.is_active %}<span class="badge bg-success">Active</span>{% else %}<span class="badge bg-danger">Inactive</span>{% endif %}</td>
                     <td class="text-muted small">{{ user.created_at.strftime('%d %b %Y') }}</td>
                     <td>
+                        {% if user.id == current_user.id %}<span class="text-muted small">You</span>{% else %}
                         <form method="POST" action="{{ url_for('admin.toggle_user', user_id=user.id) }}" class="d-inline">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" class="btn btn-sm {{ 'btn-outline-danger' if user.is_active else 'btn-outline-success' }}">
                                 {{ 'Deactivate' if user.is_active else 'Activate' }}
                             </button>
                         </form>
+                        {% endif %}
                     </td>
                 </tr>
                 {% endfor %}

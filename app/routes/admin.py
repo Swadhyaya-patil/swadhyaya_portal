@@ -26,6 +26,42 @@ def admin_required(f):
     return decorated_function
 
 
+def _parse_recommendation_form(form):
+    """Parse and validate the recommendation form. Raises ValueError with a readable message."""
+    symbol = form.get('symbol', '').upper().strip()
+    if not symbol:
+        raise ValueError('Symbol is required.')
+    try:
+        entry = float(form['entry_price'])
+        target = float(form['target_price'])
+        stop_loss = float(form['stop_loss'])
+        tsl_pct = float(form.get('trailing_stop_pct') or 5)
+        quantity = int(form.get('quantity') or 1)
+    except (KeyError, ValueError):
+        raise ValueError('Prices, trailing stop % and quantity must be numbers.')
+    try:
+        expiry = datetime.strptime(form.get('expiry_date', ''), '%Y-%m-%d')
+    except ValueError:
+        raise ValueError('Expiry date must be a valid date (YYYY-MM-DD).')
+    try:
+        risk = RiskCategory(form.get('risk_category', 'medium'))
+    except ValueError:
+        raise ValueError('Invalid risk category.')
+
+    if min(entry, target, stop_loss) <= 0:
+        raise ValueError('Prices must be greater than zero.')
+    if not stop_loss < entry < target:
+        raise ValueError('Stop-loss must be below the entry price, and the target above it.')
+    if not 0 < tsl_pct < 100:
+        raise ValueError('Trailing stop % must be between 0 and 100.')
+    if quantity < 1:
+        raise ValueError('Quantity must be at least 1.')
+
+    return dict(symbol=symbol, entry_price=entry, target_price=target, stop_loss=stop_loss,
+                trailing_stop_pct=tsl_pct, quantity_suggested=quantity, risk_category=risk,
+                reasoning=form.get('reasoning', ''), expiry_date=expiry)
+
+
 @admin_bp.route('/')
 @login_required
 @admin_required
@@ -59,16 +95,8 @@ def new_recommendation():
     if request.method == 'POST':
         try:
             rec = Recommendation(
-                symbol=request.form['symbol'].upper().strip(),
+                **_parse_recommendation_form(request.form),
                 exchange=request.form.get('exchange', 'NSE').upper(),
-                entry_price=float(request.form['entry_price']),
-                target_price=float(request.form['target_price']),
-                stop_loss=float(request.form['stop_loss']),
-                trailing_stop_pct=float(request.form.get('trailing_stop_pct', 5)),
-                quantity_suggested=int(request.form.get('quantity', 1)),
-                risk_category=RiskCategory(request.form.get('risk_category', 'medium')),
-                reasoning=request.form.get('reasoning', ''),
-                expiry_date=datetime.strptime(request.form['expiry_date'], '%Y-%m-%d'),
                 created_by=current_user.id,
                 status=RecommendationStatus.DRAFT
             )
@@ -85,8 +113,9 @@ def new_recommendation():
             flash(f'Recommendation for {rec.symbol} created.', 'success')
             return redirect(url_for('admin.recommendations'))
 
-        except Exception as e:
-            flash(f'Error creating recommendation: {str(e)}', 'danger')
+        except ValueError as e:
+            db.session.rollback()
+            flash(f'Error creating recommendation: {e}', 'danger')
 
     return render_template('admin/new_recommendation.html',
                            risk_categories=[r.value for r in RiskCategory])
@@ -103,15 +132,15 @@ def edit_recommendation(rec_id):
         return redirect(url_for('admin.recommendations'))
 
     if request.method == 'POST':
-        rec.symbol = request.form['symbol'].upper().strip()
-        rec.entry_price = float(request.form['entry_price'])
-        rec.target_price = float(request.form['target_price'])
-        rec.stop_loss = float(request.form['stop_loss'])
-        rec.trailing_stop_pct = float(request.form.get('trailing_stop_pct', 5))
-        rec.quantity_suggested = int(request.form.get('quantity', 1))
-        rec.risk_category = RiskCategory(request.form.get('risk_category', 'medium'))
-        rec.reasoning = request.form.get('reasoning', '')
-        rec.expiry_date = datetime.strptime(request.form['expiry_date'], '%Y-%m-%d')
+        try:
+            fields = _parse_recommendation_form(request.form)
+        except ValueError as e:
+            flash(f'Error updating recommendation: {e}', 'danger')
+            return render_template('admin/edit_recommendation.html',
+                                   rec=rec,
+                                   risk_categories=[r.value for r in RiskCategory])
+        for key, value in fields.items():
+            setattr(rec, key, value)
         db.session.commit()
 
         flash('Recommendation updated.', 'success')
@@ -154,14 +183,36 @@ def publish_recommendation(rec_id):
     return redirect(url_for('admin.recommendations'))
 
 
+@admin_bp.route('/recommendations/<int:rec_id>/cancel', methods=['POST'])
+@login_required
+@admin_required
+def cancel_recommendation(rec_id):
+    """Withdraw a published recommendation so the scheduled jobs no longer act on it.
+    Trades already open for it are not closed."""
+    rec = Recommendation.query.get_or_404(rec_id)
+
+    if rec.status != RecommendationStatus.PUBLISHED:
+        flash('Only a published recommendation can be cancelled.', 'warning')
+        return redirect(url_for('admin.recommendations'))
+
+    rec.status = RecommendationStatus.CANCELLED
+    log = AuditLog(user_id=current_user.id, action='RECOMMENDATION_CANCELLED',
+                   entity_type='Recommendation', entity_id=rec.id,
+                   ip_address=request.remote_addr)
+    db.session.add(log)
+    db.session.commit()
+    flash(f'Recommendation for {rec.symbol} cancelled. Open trades are not affected.', 'info')
+    return redirect(url_for('admin.recommendations'))
+
+
 @admin_bp.route('/recommendations/<int:rec_id>/delete', methods=['POST'])
 @login_required
 @admin_required
 def delete_recommendation(rec_id):
     rec = Recommendation.query.get_or_404(rec_id)
 
-    if rec.status == RecommendationStatus.PUBLISHED:
-        flash('Cannot delete a published recommendation. Cancel it first.', 'danger')
+    if rec.status != RecommendationStatus.DRAFT:
+        flash('Only draft recommendations can be deleted. Cancel a published one instead.', 'danger')
         return redirect(url_for('admin.recommendations'))
 
     db.session.delete(rec)
@@ -183,7 +234,15 @@ def users():
 @admin_required
 def toggle_user(user_id):
     user = User.query.get_or_404(user_id)
+    if user.id == current_user.id:
+        flash('You cannot deactivate your own account.', 'danger')
+        return redirect(url_for('admin.users'))
     user.is_active = not user.is_active
+    log = AuditLog(user_id=current_user.id,
+                   action='USER_ACTIVATED' if user.is_active else 'USER_DEACTIVATED',
+                   entity_type='User', entity_id=user.id,
+                   ip_address=request.remote_addr)
+    db.session.add(log)
     db.session.commit()
     status = 'activated' if user.is_active else 'deactivated'
     flash(f'User {user.email} {status}.', 'info')

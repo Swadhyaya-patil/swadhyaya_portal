@@ -6,8 +6,20 @@ from flask_login import login_user, logout_user, login_required, current_user
 from app import db, limiter
 from app.models import User, AuditLog
 from datetime import datetime
+from urllib.parse import urlsplit
 
 auth_bp = Blueprint('auth', __name__)
+
+
+def _safe_next(target):
+    """Return target only if it is a relative path on this site, else None."""
+    if not target:
+        return None
+    target = target.strip().replace('\\', '/')
+    parts = urlsplit(target)
+    if parts.scheme or parts.netloc or not target.startswith('/') or target.startswith('//'):
+        return None
+    return target
 
 
 @auth_bp.route('/register', methods=['GET', 'POST'])
@@ -95,7 +107,7 @@ def login():
         db.session.add(log)
         db.session.commit()
 
-        next_page = request.args.get('next')
+        next_page = _safe_next(request.args.get('next'))
         if user.is_admin():
             return redirect(next_page or url_for('admin.dashboard'))
         return redirect(next_page or url_for('user.dashboard'))
@@ -103,7 +115,7 @@ def login():
     return render_template('auth/login.html')
 
 
-@auth_bp.route('/logout')
+@auth_bp.route('/logout', methods=['POST'])
 @login_required
 def logout():
     log = AuditLog(user_id=current_user.id, action='LOGOUT',

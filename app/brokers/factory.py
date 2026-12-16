@@ -12,6 +12,15 @@ import base64
 logger = logging.getLogger(__name__)
 
 
+def _supported_brokers():
+    from app.models.broker_account import BrokerName
+    # Brokers with a BrokerInterface implementation. Add to this when adding a branch below.
+    return frozenset({BrokerName.ANGELONE})
+
+
+SUPPORTED_BROKERS = _supported_brokers()
+
+
 def get_fernet():
     key = current_app.config.get('ENCRYPTION_KEY')
     if not key:
