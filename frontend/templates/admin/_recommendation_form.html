@@ -1,0 +1,44 @@
+{# Shared by the new and edit pages. After an error, keeps what was typed. #}
+{% macro val(name, saved='') %}{{ request.form.get(name, saved) }}{% endmacro %}
+{% set exchange = request.form.get('exchange', rec.exchange if rec else 'NSE') %}
+{% set risk_now = request.form.get('risk_category', rec.risk_category.value if rec else 'medium') %}
+<form method="POST" class="panel panel-body" id="recForm">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="row g-3">
+        <div class="col-8"><label class="form-label" for="symbol">Stock symbol</label><input type="text" name="symbol" id="symbol" class="form-control text-uppercase" maxlength="50" placeholder="INFY" required value="{{ val('symbol', rec.symbol if rec else '') }}"></div>
+        <div class="col-4"><label class="form-label" for="exchange">Exchange</label><select name="exchange" id="exchange" class="form-select">{% for e in ['NSE', 'BSE'] %}<option {{ 'selected' if e == exchange }}>{{ e }}</option>{% endfor %}</select></div>
+        <div class="col-md-4"><label class="form-label" for="stop_loss">Stop-loss (₹)</label><input type="number" name="stop_loss" id="stop_loss" class="form-control" step="0.01" min="0.01" required value="{{ val('stop_loss', rec.stop_loss if rec else '') }}"></div>
+        <div class="col-md-4"><label class="form-label" for="entry_price">Entry price (₹)</label><input type="number" name="entry_price" id="entry_price" class="form-control" step="0.01" min="0.01" required value="{{ val('entry_price', rec.entry_price if rec else '') }}"></div>
+        <div class="col-md-4"><label class="form-label" for="target_price">Target (₹)</label><input type="number" name="target_price" id="target_price" class="form-control" step="0.01" min="0.01" required value="{{ val('target_price', rec.target_price if rec else '') }}"></div>
+        <div class="col-12">
+            <div class="rail-bar" id="previewBar" style="--at: 33%" aria-hidden="true"><i class="at-stop"></i><i class="at-entry"></i><i class="at-target"></i></div>
+            <p class="muted mb-0" id="previewText" role="status">Enter the three prices to see the risk and reward.</p>
+        </div>
+        <div class="col-md-4"><label class="form-label" for="trailing_stop_pct">Trailing stop-loss (%)</label><input type="number" name="trailing_stop_pct" id="trailing_stop_pct" class="form-control" step="0.01" min="0.01" max="99" value="{{ val('trailing_stop_pct', rec.trailing_stop_pct if rec else '5') }}"></div>
+        <div class="col-md-4"><label class="form-label" for="risk_category">Risk</label><select name="risk_category" id="risk_category" class="form-select">{% for rc in risk_categories %}<option value="{{ rc }}" {{ 'selected' if rc == risk_now }}>{{ rc|title }}</option>{% endfor %}</select></div>
+        <div class="col-md-4"><label class="form-label" for="expiry_date">Valid until</label><input type="date" name="expiry_date" id="expiry_date" class="form-control" required value="{{ val('expiry_date', rec.expiry_date.strftime('%Y-%m-%d') if rec and rec.expiry_date else '') }}"></div>
+        <div class="col-12"><label class="form-label" for="reasoning">Why this stock</label><textarea name="reasoning" id="reasoning" class="form-control" rows="5">{{ val('reasoning', (rec.reasoning or '') if rec else '') }}</textarea><div class="form-text">Users see this with the recommendation</div></div>
+    </div>
+    <div class="mt-4 d-flex gap-2">
+        <button type="submit" class="btn btn-primary">Save draft</button>
+        <a href="{{ url_for('admin.recommendations') }}" class="btn btn-quiet">Cancel</a>
+    </div>
+</form>
+<script>
+(() => {
+    const form = document.getElementById('recForm'), text = document.getElementById('previewText');
+    function preview() {
+        const [stop, entry, target] = ['stop_loss', 'entry_price', 'target_price'].map(n => parseFloat(form.elements[n].value));
+        if (![stop, entry, target].every(n => n > 0)) return;
+        if (!(stop < entry && entry < target)) {
+            text.textContent = 'The stop-loss must be below the entry price, and the target above it.';
+            return;
+        }
+        document.getElementById('previewBar').style.setProperty('--at', (entry - stop) / (target - stop) * 100 + '%');
+        text.textContent = `Risks ${((entry - stop) / entry * 100).toFixed(1)}% to make ${((target - entry) / entry * 100).toFixed(1)}%: ` +
+            `₹${((target - entry) / (entry - stop)).toFixed(1)} of reward for each ₹1 of risk.`;
+    }
+    form.addEventListener('input', preview);
+    preview();
+})();
+</script>

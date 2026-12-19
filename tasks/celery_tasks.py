@@ -128,12 +128,12 @@ def register_tasks(celery):
     def update_all_trailing_stops(self):
         """Update TSL for all open trades during market hours."""
         from app import db
-        from app.models import Trade, TradeStatus, BrokerAccount
+        from app.models import Trade, ACTIVE_TRADE_STATUSES, BrokerAccount
         from app.services.trade_engine import TradeExecutor
         from datetime import datetime
 
         try:
-            open_trades = Trade.query.filter_by(status=TradeStatus.OPEN).all()
+            open_trades = Trade.query.filter(Trade.status.in_(ACTIVE_TRADE_STATUSES)).all()
             updated = 0
 
             for trade in open_trades:
@@ -179,21 +179,28 @@ def register_tasks(celery):
 
     @celery.task(name='tasks.celery_tasks.reconcile_trades', bind=True)
     def reconcile_trades(self):
-        """Daily trade reconciliation - match broker records with DB."""
+        """After the close, record what sold today and which stop-losses expired."""
         from app import db
-        from app.models import Order, OrderStatus
-        from datetime import datetime, date
+        from app.models import Trade, ACTIVE_TRADE_STATUSES, BrokerAccount
+        from app.services.trade_engine import TradeExecutor
 
-        # Find all PLACED orders from today - verify their status with broker
-        today_start = datetime.combine(date.today(), datetime.min.time())
-        placed_orders = Order.query.filter(
-            Order.status == OrderStatus.PLACED,
-            Order.placed_at >= today_start
-        ).all()
+        open_trades = Trade.query.filter(Trade.status.in_(ACTIVE_TRADE_STATUSES)).all()
+        still_open = 0
+        for trade in open_trades:
+            trade_id = trade.id
+            try:
+                broker_account = BrokerAccount.query.filter_by(
+                    user_id=trade.user_id, is_active=True, is_verified=True
+                ).first()
+                if not broker_account:
+                    logger.warning(f"Trade {trade_id} not reconciled: no active broker account")
+                elif TradeExecutor(broker_account).sync_trade(trade):
+                    still_open += 1
+            except Exception as e:
+                db.session.rollback()
+                logger.exception(f"Reconciliation failed for trade {trade_id}: {e}")
 
-        logger.info(f"Reconciling {len(placed_orders)} orders")
-        # TODO: check broker status for each order and update DB
-        # This is broker-specific and requires iterating through users' broker connections
+        logger.info(f"Reconciled {len(open_trades)} trades, {still_open} confirmed still open")
 
     return (execute_morning_trades, update_all_trailing_stops,
             run_portfolio_analysis, reconcile_trades)

@@ -1,52 +1,43 @@
 {% extends 'base.html' %}
-{% block title %}Recommendations – Admin{% endblock %}
+{% from '_macros.html' import risk, rec_status %}
+{% block title %}Manage recommendations – Swadhyaya{% endblock %}
 {% block content %}
-<div class="container py-5">
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <h4 class="text-white"><i class="bi bi-graph-up text-accent me-2"></i>Recommendations</h4>
-        <a href="{{ url_for('admin.new_recommendation') }}" class="btn btn-primary">
-            <i class="bi bi-plus-lg me-1"></i>New Recommendation
-        </a>
+{% macro action(endpoint, rec, label, style, question) %}
+<form method="POST" action="{{ url_for(endpoint, rec_id=rec.id) }}" onsubmit="return confirm(this.dataset.question)" data-question="{{ question }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="btn btn-sm {{ style }}">{{ label }}</button>
+</form>
+{% endmacro %}
+<div class="container page">
+    <div class="page-head">
+        <h1>Recommendations</h1>
+        <a href="{{ url_for('admin.new_recommendation') }}" class="btn btn-primary">New recommendation</a>
     </div>
-    <div class="card">
+    <div class="panel">
+        {% if recommendations %}
         <div class="table-responsive">
-            <table class="table table-hover mb-0">
-                <thead><tr>
-                    <th>Symbol</th><th>Entry</th><th>Target</th><th>SL</th><th>TSL%</th><th>Risk</th><th>Status</th><th>Published</th><th>Actions</th>
-                </tr></thead>
+            <table class="table">
+                <thead><tr><th>Stock</th><th>Status</th><th class="num">Stop-loss</th><th class="num">Entry</th><th class="num">Target</th><th class="num">Trailing</th><th>Risk</th><th>Published</th><th>Valid until</th><th>Actions</th></tr></thead>
                 <tbody>
                 {% for rec in recommendations %}
                 <tr>
-                    <td><strong class="text-white">{{ rec.symbol }}</strong></td>
-                    <td>₹{{ rec.entry_price }}</td>
-                    <td class="text-success">₹{{ rec.target_price }}</td>
-                    <td class="text-danger">₹{{ rec.stop_loss }}</td>
-                    <td>{{ rec.trailing_stop_pct }}%</td>
-                    <td><span class="badge badge-{{ rec.risk_category.value }}">{{ rec.risk_category.value|title }}</span></td>
+                    <td><strong>{{ rec.symbol }}</strong> <span class="muted">{{ rec.exchange }}</span>{% if rec.external_id %}<br><span class="muted">From API: {{ rec.external_id }}</span>{% endif %}</td>
+                    <td>{{ rec_status(rec.status) }}</td>
+                    <td class="num stop">{{ rec.stop_loss|inr }}</td>
+                    <td class="num">{{ rec.entry_price|inr }}</td>
+                    <td class="num gain">{{ rec.target_price|inr }}</td>
+                    <td class="num">{{ '%g'|format(rec.trailing_stop_pct) }}%</td>
+                    <td>{{ risk(rec.risk_category) }}</td>
+                    <td class="text-nowrap">{{ rec.publish_date|ist }}</td>
+                    <td class="text-nowrap">{{ rec.expiry_date.strftime('%d %b %Y') if rec.expiry_date else '—' }}</td>
                     <td>
-                        {% if rec.status.value == 'published' %}<span class="badge bg-success">Published</span>
-                        {% elif rec.status.value == 'draft' %}<span class="badge bg-secondary">Draft</span>
-                        {% elif rec.status.value == 'expired' %}<span class="badge bg-warning">Expired</span>
-                        {% else %}<span class="badge bg-danger">{{ rec.status.value|title }}</span>{% endif %}
-                    </td>
-                    <td class="text-muted small">{{ rec.publish_date.strftime('%d %b %Y') if rec.publish_date else '—' }}</td>
-                    <td>
-                        <div class="d-flex gap-1">
+                        <div class="d-flex gap-2">
                         {% if rec.status.value == 'draft' %}
-                        <a href="{{ url_for('admin.edit_recommendation', rec_id=rec.id) }}" class="btn btn-sm btn-outline-secondary" title="Edit"><i class="bi bi-pencil"></i></a>
-                        <form method="POST" action="{{ url_for('admin.publish_recommendation', rec_id=rec.id) }}" class="d-inline">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <button type="submit" class="btn btn-sm btn-success" title="Publish"><i class="bi bi-broadcast"></i></button>
-                        </form>
-                        <form method="POST" action="{{ url_for('admin.delete_recommendation', rec_id=rec.id) }}" class="d-inline" onsubmit="return confirm('Delete this recommendation?')">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i></button>
-                        </form>
+                        {{ action('admin.publish_recommendation', rec, 'Publish', 'btn-primary', 'Publish ' ~ rec.symbol ~ '? It will be bought with real money for everyone with auto-trading on, at the next 9:15 am run.') }}
+                        <a href="{{ url_for('admin.edit_recommendation', rec_id=rec.id) }}" class="btn btn-sm btn-quiet">Edit</a>
+                        {{ action('admin.delete_recommendation', rec, 'Delete', 'btn-stop', 'Delete the ' ~ rec.symbol ~ ' draft?') }}
                         {% elif rec.status.value == 'published' %}
-                        <form method="POST" action="{{ url_for('admin.cancel_recommendation', rec_id=rec.id) }}" class="d-inline" onsubmit="return confirm('Cancel this recommendation? No new trades will be placed for it. Open trades are not closed.')">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <button type="submit" class="btn btn-sm btn-outline-warning" title="Cancel"><i class="bi bi-x-circle"></i></button>
-                        </form>
+                        {{ action('admin.cancel_recommendation', rec, 'Cancel', 'btn-stop', 'Cancel ' ~ rec.symbol ~ '? No new trades will be placed for it. Open trades stay open.') }}
                         {% endif %}
                         </div>
                     </td>
@@ -55,6 +46,9 @@
                 </tbody>
             </table>
         </div>
+        {% else %}
+        <div class="empty"><strong>No recommendations yet</strong><p>Create one here, or send one through the API. Both start as drafts.</p></div>
+        {% endif %}
     </div>
 </div>
 {% endblock %}

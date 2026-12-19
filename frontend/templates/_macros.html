@@ -1,0 +1,32 @@
+{# Price rail: stop, entry and target drawn to scale #}
+{% macro rail(stop, entry, target) %}
+{% set at = ((entry - stop) / (target - stop) * 100)|round(1) if target > stop else 50 %}
+<div class="rail">
+    <div class="rail-bar" style="--at: {{ at }}%" aria-hidden="true"><i class="at-stop"></i><i class="at-entry"></i><i class="at-target"></i></div>
+    <dl>
+        <div><dt>Stop-loss</dt><dd>{{ stop|inr }}<small class="loss">−{{ '%.1f'|format((entry - stop) / entry * 100) }}%</small></dd></div>
+        <div><dt>Entry</dt><dd>{{ entry|inr }}</dd></div>
+        <div><dt>Target</dt><dd>{{ target|inr }}<small class="gain">+{{ '%.1f'|format((target - entry) / entry * 100) }}%</small></dd></div>
+    </dl>
+</div>
+{% endmacro %}
+
+{% macro risk(category) %}
+<span class="tag {{ {'low': 'tag-good', 'medium': 'tag-warn', 'high': 'tag-bad'}[category.value] }}">{{ category.value|title }} risk</span>
+{% endmacro %}
+
+{% macro rec_status(status) %}
+<span class="tag {{ {'published': 'tag-good', 'draft': 'tag-warn'}.get(status.value, '') }}">{{ status.value|title }}</span>
+{% endmacro %}
+
+{% macro order_status(status) %}
+<span class="tag {{ {'complete': 'tag-good', 'failed': 'tag-bad', 'rejected': 'tag-bad', 'pending': 'tag-warn', 'partial': 'tag-warn'}.get(status.value, '') }}">{{ status.value|title }}</span>
+{% endmacro %}
+
+{# What an open trade makes or loses if its stop-loss is hit now #}
+{% macro at_stop(trade) %}
+{% if trade.current_tsl %}
+{% set result = (trade.current_tsl - trade.buy_price) * trade.quantity %}
+<span class="{{ 'gain' if result >= 0 else 'loss' }}">{{ result|inr(signed=true) }}</span>
+{% else %}—{% endif %}
+{% endmacro %}

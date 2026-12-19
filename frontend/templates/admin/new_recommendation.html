@@ -1,70 +1,11 @@
 {% extends 'base.html' %}
-{% block title %}New Recommendation – Admin{% endblock %}
+{% block title %}New recommendation – Swadhyaya{% endblock %}
 {% block content %}
-<div class="container py-5">
-    <div class="col-lg-8 mx-auto">
-        <div class="d-flex align-items-center gap-3 mb-4">
-            <a href="{{ url_for('admin.recommendations') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-arrow-left"></i></a>
-            <h4 class="text-white mb-0">New Stock Recommendation</h4>
-        </div>
-        <div class="card p-4">
-            <form method="POST" action="{{ url_for('admin.new_recommendation') }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <div class="row g-3">
-                    <div class="col-md-6">
-                        <label class="form-label text-muted">Symbol <span class="text-danger">*</span></label>
-                        <input type="text" name="symbol" class="form-control" placeholder="e.g. INFY" required style="text-transform:uppercase;">
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label text-muted">Exchange</label>
-                        <select name="exchange" class="form-select">
-                            <option value="NSE">NSE</option>
-                            <option value="BSE">BSE</option>
-                        </select>
-                    </div>
-                    <div class="col-md-4">
-                        <label class="form-label text-muted">Entry Price (₹) <span class="text-danger">*</span></label>
-                        <input type="number" name="entry_price" class="form-control" step="0.05" required>
-                    </div>
-                    <div class="col-md-4">
-                        <label class="form-label text-muted">Target Price (₹) <span class="text-danger">*</span></label>
-                        <input type="number" name="target_price" class="form-control" step="0.05" required>
-                    </div>
-                    <div class="col-md-4">
-                        <label class="form-label text-muted">Stop Loss (₹) <span class="text-danger">*</span></label>
-                        <input type="number" name="stop_loss" class="form-control" step="0.05" required>
-                    </div>
-                    <div class="col-md-4">
-                        <label class="form-label text-muted">Trailing SL %</label>
-                        <input type="number" name="trailing_stop_pct" class="form-control" step="0.5" value="5.0" min="1" max="20">
-                    </div>
-                    <div class="col-md-4">
-                        <label class="form-label text-muted">Suggested Quantity</label>
-                        <input type="number" name="quantity" class="form-control" value="1" min="1">
-                    </div>
-                    <div class="col-md-4">
-                        <label class="form-label text-muted">Risk Category</label>
-                        <select name="risk_category" class="form-select">
-                            {% for rc in risk_categories %}
-                            <option value="{{ rc }}">{{ rc|title }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div class="col-md-6">
-                        <label class="form-label text-muted">Expiry Date <span class="text-danger">*</span></label>
-                        <input type="date" name="expiry_date" class="form-control" required>
-                    </div>
-                    <div class="col-12">
-                        <label class="form-label text-muted">Analysis & Reasoning</label>
-                        <textarea name="reasoning" class="form-control" rows="5" placeholder="Explain the technical/fundamental thesis..."></textarea>
-                    </div>
-                </div>
-                <div class="mt-4 d-flex gap-3">
-                    <button type="submit" class="btn btn-primary px-5">Save as Draft</button>
-                    <a href="{{ url_for('admin.recommendations') }}" class="btn btn-outline-secondary">Cancel</a>
-                </div>
-            </form>
-        </div>
+<div class="container page">
+    <div class="medium">
+        <div class="page-head"><div><h1>New recommendation</h1><p>Saved as a draft. Nothing is bought until you publish it.</p></div></div>
+        {% set rec = none %}
+        {% include 'admin/_recommendation_form.html' %}
     </div>
 </div>
 {% endblock %}

@@ -1,38 +1,72 @@
 {% extends 'base.html' %}
-{% block title %}My Trades – Swadhyaya{% endblock %}
+{% from '_macros.html' import at_stop %}
+{% block title %}Trades – Swadhyaya{% endblock %}
 {% block content %}
-<div class="container py-5">
-    <h4 class="text-white mb-4"><i class="bi bi-activity text-accent me-2"></i>Trade History</h4>
-    <div class="card">
+{% set open = trades|rejectattr('status.value', 'equalto', 'closed')|list %}
+{% set closed = trades|selectattr('status.value', 'equalto', 'closed')|list %}
+{% set sold = closed|selectattr('sell_price')|list %}
+<div class="container page">
+    <div class="page-head"><h1>Trades</h1></div>
+
+    {% if sold %}
+    {% set total = sold|sum(attribute='pnl') %}
+    <dl class="figures">
+        <div><dt>Profit or loss on sold trades</dt><dd class="{{ 'gain' if total >= 0 else 'loss' }}">{{ total|inr(signed=true) }}</dd></div>
+        <div><dt>Sold at a profit</dt><dd>{{ sold|selectattr('pnl', 'gt', 0)|list|length }} of {{ sold|length }}</dd></div>
+    </dl>
+    {% endif %}
+
+    <section class="panel mb-4">
+        <div class="panel-head"><h2>Open</h2></div>
+        {% if open %}
         <div class="table-responsive">
-            <table class="table table-hover mb-0">
-                <thead><tr>
-                    <th>Symbol</th><th>Qty</th><th>Buy Price</th><th>Sell Price</th><th>TSL</th><th>P&L</th><th>Status</th><th>Date</th>
-                </tr></thead>
+            <table class="table table-stack">
+                <thead><tr><th>Stock</th><th class="num">Shares</th><th class="num">Bought at</th><th class="num">Highest price</th><th class="num">Stop-loss now</th><th class="num">If stop-loss hits</th><th>Opened</th></tr></thead>
                 <tbody>
-                {% for trade in trades %}
+                {% for trade in open %}
                 <tr>
-                    <td><strong class="text-white">{{ trade.symbol }}</strong></td>
-                    <td>{{ trade.quantity }}</td>
-                    <td>₹{{ trade.buy_price }}</td>
-                    <td>{{ '₹' + trade.sell_price|string if trade.sell_price else '—' }}</td>
-                    <td class="text-danger">₹{{ trade.current_tsl or '—' }}</td>
-                    <td class="{{ 'text-success' if (trade.pnl or 0) >= 0 else 'text-danger' }}">
-                        {{ ('+' if (trade.pnl or 0) >= 0 else '') + '₹' + "%.2f"|format(trade.pnl or 0) }}
-                    </td>
-                    <td>
-                        {% if trade.status.value == 'open' %}<span class="badge bg-success">Open</span>
-                        {% elif trade.status.value == 'closed' %}<span class="badge bg-secondary">Closed</span>
-                        {% else %}<span class="badge bg-warning">{{ trade.status.value|title }}</span>{% endif %}
-                    </td>
-                    <td class="text-muted small">{{ trade.opened_at.strftime('%d %b %Y') }}</td>
+                    <td><strong>{{ trade.symbol }}</strong>{% if trade.status.value == 'partially_closed' %} <span class="tag tag-warn">Partly sold</span>{% endif %}</td>
+                    <td data-label="Shares" class="num">{{ trade.quantity }}</td>
+                    <td data-label="Bought at" class="num">{{ trade.buy_price|inr }}</td>
+                    <td data-label="Highest price" class="num">{{ trade.highest_price_seen|inr }}</td>
+                    <td data-label="Stop-loss now" class="num stop">{{ trade.current_tsl|inr }}</td>
+                    <td data-label="If stop-loss hits" class="num">{{ at_stop(trade) }}</td>
+                    <td data-label="Opened">{{ trade.opened_at|ist }}</td>
                 </tr>
-                {% else %}
-                <tr><td colspan="8" class="text-center py-5 text-muted">No trades yet</td></tr>
                 {% endfor %}
                 </tbody>
             </table>
         </div>
-    </div>
+        {% else %}
+        <div class="empty"><strong>No open trades</strong><p>Buys run at 9:15 am, Monday to Friday.</p></div>
+        {% endif %}
+    </section>
+
+    {% if closed %}
+    <section class="panel">
+        <div class="panel-head"><h2>Closed</h2></div>
+        <div class="table-responsive">
+            <table class="table table-stack">
+                <thead><tr><th>Stock</th><th class="num">Shares</th><th class="num">Bought at</th><th class="num">Sold at</th><th class="num">Profit or loss</th><th>Closed</th></tr></thead>
+                <tbody>
+                {% for trade in closed %}
+                <tr>
+                    <td><strong>{{ trade.symbol }}</strong></td>
+                    <td data-label="Shares" class="num">{{ trade.quantity }}</td>
+                    {% if trade.sell_price %}
+                    <td data-label="Bought at" class="num">{{ trade.buy_price|inr }}</td>
+                    <td data-label="Sold at" class="num">{{ trade.sell_price|inr }}</td>
+                    <td data-label="Profit or loss" class="num {{ 'gain' if trade.pnl >= 0 else 'loss' }}">{{ trade.pnl|inr(signed=true) }} ({{ ('%+.1f'|format(trade.pnl_pct))|replace('-', '−') }}%)</td>
+                    {% else %}
+                    <td colspan="3" class="muted">The buy order was not filled, so nothing was bought</td>
+                    {% endif %}
+                    <td data-label="Closed">{{ trade.closed_at|ist }}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+    {% endif %}
 </div>
 {% endblock %}

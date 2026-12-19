@@ -4,7 +4,7 @@ Pluggable interface-based architecture
 """
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict
 from datetime import datetime
 import logging
 
@@ -30,6 +30,15 @@ class OrderResponse:
     status: str
     message: str
     raw_response: Dict = None
+
+
+@dataclass
+class OrderState:
+    """What the broker says has happened to an order."""
+    status: str              # OPEN / COMPLETE / CANCELLED / REJECTED
+    filled_quantity: int
+    average_price: Optional[float]
+    message: str = ''
 
 
 @dataclass
@@ -66,11 +75,15 @@ class BrokerInterface(ABC):
 
     @abstractmethod
     def place_order(self, order: OrderRequest) -> OrderResponse:
-        """Place a buy or sell order."""
+        """Place a buy or sell order.
+
+        On failure, status must be 'FAILED' only if the broker refused the order. Use 'ERROR' when
+        the outcome is unknown (e.g. a timeout): the order may be live, so it is not retried.
+        """
         pass
 
     @abstractmethod
-    def cancel_order(self, broker_order_id: str) -> OrderResponse:
+    def cancel_order(self, broker_order_id: str, order_variety: str = 'NORMAL') -> OrderResponse:
         """Cancel an existing order."""
         pass
 
@@ -87,8 +100,11 @@ class BrokerInterface(ABC):
         pass
 
     @abstractmethod
-    def get_order_status(self, broker_order_id: str) -> Dict[str, Any]:
-        """Get current status of an order."""
+    def get_order_status(self, broker_order_id: str) -> Optional[OrderState]:
+        """Get an order's state, or None if the broker doesn't list it (e.g. from an earlier day).
+
+        Raises if the broker can't be reached, so that 'unknown' is never mistaken for 'gone'.
+        """
         pass
 
     @abstractmethod

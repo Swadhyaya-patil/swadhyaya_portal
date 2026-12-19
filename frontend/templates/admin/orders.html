@@ -1,29 +1,33 @@
 {% extends 'base.html' %}
-{% block title %}Orders – Admin{% endblock %}
+{% from '_macros.html' import order_status %}
+{% block title %}Orders – Swadhyaya{% endblock %}
 {% block content %}
-<div class="container py-5">
-    <h4 class="text-white mb-4"><i class="bi bi-receipt text-accent me-2"></i>All Orders</h4>
-    <div class="card">
+<div class="container page">
+    <div class="page-head"><div><h1>Orders</h1><p>The latest 100, newest first</p></div></div>
+    <div class="panel">
+        {% if orders %}
         <div class="table-responsive">
-            <table class="table table-hover mb-0">
-                <thead><tr><th>ID</th><th>User</th><th>Symbol</th><th>Type</th><th>Qty</th><th>Price</th><th>Status</th><th>Broker ID</th><th>Date</th></tr></thead>
+            <table class="table">
+                <thead><tr><th>Time (IST)</th><th>User</th><th>Stock</th><th>Order</th><th class="num">Shares</th><th class="num">Price</th><th>Status</th><th>Broker order ID</th></tr></thead>
                 <tbody>
                 {% for order in orders %}
                 <tr>
-                    <td class="text-muted">{{ order.id }}</td>
-                    <td class="text-muted">{{ order.user_id }}</td>
-                    <td class="text-white">{{ order.symbol }}</td>
-                    <td><span class="badge {{ 'bg-success' if order.order_type.value == 'BUY' else 'bg-danger' }}">{{ order.order_type.value }}</span></td>
-                    <td>{{ order.quantity }}</td>
-                    <td>{{ '₹' + order.executed_price|string if order.executed_price else '—' }}</td>
-                    <td><span class="badge bg-secondary">{{ order.status.value }}</span></td>
-                    <td class="text-muted small">{{ order.broker_order_id or '—' }}</td>
-                    <td class="text-muted small">{{ order.created_at.strftime('%d %b %H:%M') }}</td>
+                    <td class="text-nowrap">{{ order.created_at|ist('%d %b, %H:%M') }}</td>
+                    <td>{{ order.user.username }}</td>
+                    <td><strong>{{ order.symbol }}</strong></td>
+                    <td>{{ 'Stop-loss' if order.is_stoploss else order.order_type.value|title }}</td>
+                    <td class="num">{{ order.quantity }}</td>
+                    <td class="num">{% if order.executed_price %}{{ order.executed_price|inr }}{% elif order.trigger_price %}<span class="stop">at {{ order.trigger_price|inr }}</span>{% else %}—{% endif %}</td>
+                    <td>{{ order_status(order.status) }}{% if order.error_message %}<br><span class="muted">{{ order.error_message|truncate(90) }}</span>{% endif %}</td>
+                    <td class="muted">{{ order.broker_order_id or '—' }}</td>
                 </tr>
                 {% endfor %}
                 </tbody>
             </table>
         </div>
+        {% else %}
+        <div class="empty"><strong>No orders yet</strong><p>Orders appear here after the 9:15 am run.</p></div>
+        {% endif %}
     </div>
 </div>
 {% endblock %}

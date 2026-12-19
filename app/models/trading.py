@@ -29,7 +29,8 @@ class Recommendation(db.Model):
     target_price = db.Column(db.Numeric(12, 2), nullable=False)
     stop_loss = db.Column(db.Numeric(12, 2), nullable=False)
     trailing_stop_pct = db.Column(db.Numeric(5, 2), default=5.00)  # percentage
-    quantity_suggested = db.Column(db.Integer, nullable=True)
+    quantity_suggested = db.Column(db.Integer, nullable=True)  # unused: see RiskManager.position_size
+    external_id = db.Column(db.String(100), nullable=True)  # sender's ID, for recommendations from the API
     risk_category = db.Column(db.Enum(RiskCategory), default=RiskCategory.MEDIUM)
     reasoning = db.Column(db.Text, nullable=True)
     ai_analysis = db.Column(db.Text, nullable=True)
@@ -45,6 +46,7 @@ class Recommendation(db.Model):
 
     __table_args__ = (
         db.Index('idx_rec_status_date', 'status', 'publish_date'),
+        db.Index('uq_rec_external_id', 'external_id', unique=True),
     )
 
     def __repr__(self):
@@ -110,6 +112,10 @@ class TradeStatus(enum.Enum):
     OPEN = 'open'
     CLOSED = 'closed'
     PARTIALLY_CLOSED = 'partially_closed'
+
+
+# Trades that still hold shares
+ACTIVE_TRADE_STATUSES = (TradeStatus.OPEN, TradeStatus.PARTIALLY_CLOSED)
 
 
 class Trade(db.Model):

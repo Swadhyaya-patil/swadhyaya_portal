@@ -4,7 +4,7 @@ from app.models.trading import (
     Recommendation, Order, Trade, UserPosition,
     Notification, AuditLog, PortfolioSnapshot, SchedulerJob,
     RiskCategory, RecommendationStatus, OrderStatus, OrderType,
-    TradeStatus, NotificationChannel, NotificationStatus
+    TradeStatus, ACTIVE_TRADE_STATUSES, NotificationChannel, NotificationStatus
 )
 
 __all__ = [
@@ -13,5 +13,5 @@ __all__ = [
     'Recommendation', 'Order', 'Trade', 'UserPosition',
     'Notification', 'AuditLog', 'PortfolioSnapshot', 'SchedulerJob',
     'RiskCategory', 'RecommendationStatus', 'OrderStatus', 'OrderType',
-    'TradeStatus', 'NotificationChannel', 'NotificationStatus',
+    'TradeStatus', 'ACTIVE_TRADE_STATUSES', 'NotificationChannel', 'NotificationStatus',
 ]

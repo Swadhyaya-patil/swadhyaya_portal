@@ -1,98 +1,87 @@
 {% extends 'base.html' %}
 {% block title %}Portfolio – Swadhyaya{% endblock %}
 {% block content %}
-<div class="container py-5">
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <h4 class="text-white"><i class="bi bi-pie-chart text-accent me-2"></i>Portfolio Analysis</h4>
-        <button class="btn btn-primary" id="analyzeBtn" onclick="analyzePortfolio()">
-            <i class="bi bi-robot me-1"></i>Run AI Analysis
-        </button>
+<div class="container page">
+    <div class="page-head">
+        <div>
+            <h1>Portfolio</h1>
+            {% if snapshot %}<p>Last analysed {{ snapshot.created_at|ist('%d %b %Y, %H:%M') }}</p>{% endif %}
+        </div>
+        <button class="btn btn-primary" id="analyzeBtn" type="button">Analyse my portfolio</button>
     </div>
+    <div id="analysisResult" role="status"></div>
 
     {% if snapshot %}
-    <div class="row g-3 mb-4">
-        <div class="col-md-3"><div class="stat-card text-center"><div class="text-muted small mb-1">Current Value</div><div class="value text-white">₹{{ "%.0f"|format(snapshot.total_value or 0) }}</div></div></div>
-        <div class="col-md-3"><div class="stat-card text-center"><div class="text-muted small mb-1">Invested</div><div class="value text-white">₹{{ "%.0f"|format(snapshot.invested_value or 0) }}</div></div></div>
-        <div class="col-md-3"><div class="stat-card text-center"><div class="text-muted small mb-1">Total P&L</div><div class="value {{ 'text-success' if (snapshot.pnl or 0) >= 0 else 'text-danger' }}">{{ '+' if (snapshot.pnl or 0) >= 0 }}₹{{ "%.0f"|format(snapshot.pnl or 0) }}</div></div></div>
-        <div class="col-md-3"><div class="stat-card text-center"><div class="text-muted small mb-1">Returns</div><div class="value {{ 'text-success' if (snapshot.pnl_pct or 0) >= 0 else 'text-danger' }}">{{ "%.2f"|format(snapshot.pnl_pct or 0) }}%</div></div></div>
-    </div>
-
-    {% if snapshot.analysis_json %}
-    {% set analysis = snapshot.analysis_json %}
-
-    <!-- AI Suggestions -->
-    {% if analysis.recommendations %}
-    <div class="card p-4 mb-4">
-        <h6 class="text-white mb-3"><i class="bi bi-robot text-accent me-2"></i>AI Insights</h6>
-        {% for suggestion in analysis.recommendations %}
-        <div class="mb-2 p-3 rounded" style="background: rgba(99,102,241,0.07); border: 1px solid rgba(99,102,241,0.2);">
-            <span class="text-muted">{{ suggestion }}</span>
+    <dl class="figures">
+        <div><dt>Current value</dt><dd>{{ (snapshot.total_value or 0)|inr(0) }}</dd></div>
+        <div><dt>Invested</dt><dd>{{ (snapshot.invested_value or 0)|inr(0) }}</dd></div>
+        <div><dt>Profit or loss</dt><dd class="{{ 'gain' if (snapshot.pnl or 0) >= 0 else 'loss' }}">{{ (snapshot.pnl or 0)|inr(0, signed=true) }}</dd></div>
+        <div><dt>Return</dt><dd class="{{ 'gain' if (snapshot.pnl_pct or 0) >= 0 else 'loss' }}">{{ ('%+.2f'|format(snapshot.pnl_pct or 0))|replace('-', '−') }}%</dd></div>
+    </dl>
+    {% set analysis = snapshot.analysis_json or {} %}
+    <div class="row g-4">
+        {% if analysis.sector_exposure %}
+        <div class="col-lg-6">
+            <section class="panel">
+                <div class="panel-head"><h2>By sector</h2></div>
+                <div class="panel-body">
+                    {% for sector, pct in analysis.sector_exposure.items() %}
+                    <div class="mb-3">
+                        <div class="d-flex justify-content-between"><span>{{ sector }}</span><strong>{{ pct }}%</strong></div>
+                        <div class="bar" aria-hidden="true"><span style="width: {{ pct }}%"></span></div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </section>
         </div>
-        {% endfor %}
-    </div>
-    {% endif %}
-
-    <!-- Sector Exposure -->
-    {% if analysis.sector_exposure %}
-    <div class="card p-4 mb-4">
-        <h6 class="text-white mb-3"><i class="bi bi-bar-chart text-accent me-2"></i>Sector Allocation</h6>
-        {% for sector, pct in analysis.sector_exposure.items() %}
-        <div class="mb-2">
-            <div class="d-flex justify-content-between mb-1">
-                <span class="text-muted">{{ sector }}</span>
-                <span class="text-white">{{ pct }}%</span>
-            </div>
-            <div class="progress" style="height: 6px; background: var(--border);">
-                <div class="progress-bar" style="width: {{ pct }}%; background: var(--accent);"></div>
-            </div>
+        {% endif %}
+        {% if analysis.recommendations %}
+        <div class="col-lg-6">
+            <section class="panel">
+                <div class="panel-head"><h2>Suggestions</h2></div>
+                <ul class="steps">{% for suggestion in analysis.recommendations %}<li>{{ suggestion }}</li>{% endfor %}</ul>
+            </section>
         </div>
-        {% endfor %}
+        {% endif %}
     </div>
-    {% endif %}
-
-    <p class="text-muted small">Last analyzed: {{ snapshot.created_at.strftime('%d %b %Y %H:%M') }}</p>
-    {% endif %}
-
     {% else %}
-    <div class="card text-center py-5">
-        <i class="bi bi-pie-chart fs-1 text-muted d-block mb-3"></i>
-        <p class="text-muted">No portfolio snapshot yet. Connect a broker and run AI analysis.</p>
+    <div class="panel empty">
+        <strong>No analysis yet</strong>
+        <p><a href="{{ url_for('user.connect_broker') }}">Connect your broker</a>, then choose “Analyse my portfolio” to see your holdings by sector.</p>
     </div>
     {% endif %}
-
-    <div id="analysisResult"></div>
 </div>
+{% endblock %}
 
 {% block extra_js %}
 <script>
-async function analyzePortfolio() {
-    const btn = document.getElementById('analyzeBtn');
-    btn.disabled = true;
-    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Analyzing...';
+const analyzeBtn = document.getElementById('analyzeBtn');
+function showResult(kind, text) {
+    const box = document.createElement('div');
+    box.className = `alert alert-${kind}`;
+    box.textContent = text;
+    document.getElementById('analysisResult').replaceChildren(box);
+}
+analyzeBtn.addEventListener('click', async () => {
+    const label = analyzeBtn.textContent;
+    analyzeBtn.disabled = true;
+    analyzeBtn.textContent = 'Analysing…';
     try {
-        const resp = await fetch('/api/v1/portfolio/analyze', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token() }}' }
+        const resp = await fetch('{{ url_for("api.analyze_portfolio_api") }}', {
+            method: 'POST', headers: { 'X-CSRFToken': '{{ csrf_token() }}' }
         });
         if (resp.status === 429) {
-        document.getElementById('analysisResult').innerHTML = `<div class="alert alert-warning mt-3">⏳ Too many requests. Please wait an hour before running analysis again.</div>`;
-        btn.disabled = false;
-        btn.innerHTML = '<i class="bi bi-robot me-1"></i>Run AI Analysis';
-        return;
-    }
-    const data = await resp.json();
-    if (data.error) {
-        document.getElementById('analysisResult').innerHTML = `<div class="alert alert-danger mt-3">${data.error}</div>`;
-    } else {            
-	document.getElementById('analysisResult').innerHTML = `<div class="alert alert-success mt-3">Analysis complete! Refreshing page...</div>`;
-            setTimeout(() => location.reload(), 1500);
+            showResult('warning', 'You have run the analysis too many times. Try again in an hour.');
+        } else {
+            const data = await resp.json();
+            if (!data.error) { location.reload(); return; }
+            showResult('danger', data.error);
         }
-    } catch(e) {
-        document.getElementById('analysisResult').innerHTML = `<div class="alert alert-danger mt-3">Analysis failed: ${e.message}</div>`;
+    } catch (e) {
+        showResult('danger', 'The analysis did not finish. Check your connection and try again.');
     }
-    btn.disabled = false;
-    btn.innerHTML = '<i class="bi bi-robot me-1"></i>Run AI Analysis';
-}
+    analyzeBtn.disabled = false;
+    analyzeBtn.textContent = label;
+});
 </script>
-{% endblock %}
 {% endblock %}

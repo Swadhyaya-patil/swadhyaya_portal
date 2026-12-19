@@ -63,6 +63,9 @@ def create_app(config_name=None):
     app.register_blueprint(admin_bp, url_prefix='/admin')
     app.register_blueprint(api_bp, url_prefix='/api/v1')
 
+    from app import template_helpers
+    template_helpers.register(app)
+
     # User loader
     from app.models.user import User
 

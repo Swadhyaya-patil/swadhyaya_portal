@@ -1,75 +1,45 @@
 {% extends 'base.html' %}
-{% block title %}Admin Dashboard – Swadhyaya{% endblock %}
+{% block title %}Admin overview – Swadhyaya{% endblock %}
 {% block content %}
-<div class="container py-5">
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <h4 class="text-white mb-0"><i class="bi bi-shield-lock text-accent me-2"></i>Admin Dashboard</h4>
-        <a href="{{ url_for('admin.new_recommendation') }}" class="btn btn-primary">
-            <i class="bi bi-plus-lg me-1"></i>New Recommendation
-        </a>
+<div class="container page">
+    <div class="page-head">
+        <h1>Overview</h1>
+        <a href="{{ url_for('admin.new_recommendation') }}" class="btn btn-primary">New recommendation</a>
     </div>
 
-    <!-- Stats -->
-    <div class="row g-3 mb-5">
-        {% for label, value, icon, color in [
-            ('Total Users', stats.total_users, 'bi-people-fill', '#6366f1'),
-            ('Auto-Trading Users', stats.auto_trading_users, 'bi-robot', '#10b981'),
-            ('Published Signals', stats.published_recommendations, 'bi-broadcast', '#f59e0b'),
-            ('Total Orders', stats.total_orders, 'bi-receipt', '#8b5cf6'),
-        ] %}
-        <div class="col-6 col-md-3">
-            <div class="stat-card">
-                <div class="d-flex justify-content-between align-items-start mb-2">
-                    <span class="text-muted small">{{ label }}</span>
-                    <i class="bi {{ icon }}" style="color: {{ color }}; font-size: 1.2rem;"></i>
-                </div>
-                <div class="value text-white">{{ value }}</div>
-            </div>
-        </div>
-        {% endfor %}
+    {% if stats.draft_recommendations %}
+    <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2">
+        {{ stats.draft_recommendations }} draft recommendation{{ 's' if stats.draft_recommendations != 1 }} waiting for review
+        <a class="btn btn-sm btn-quiet" href="{{ url_for('admin.recommendations') }}">Review drafts</a>
     </div>
+    {% endif %}
 
-    <!-- Quick Links -->
-    <div class="row g-3 mb-5">
-        {% for title, url, icon in [
-            ('Manage Recommendations', url_for('admin.recommendations'), 'bi-graph-up'),
-            ('Manage Users', url_for('admin.users'), 'bi-people'),
-            ('View Orders', url_for('admin.orders'), 'bi-receipt-cutoff'),
-            ('Audit Logs', url_for('admin.audit_logs'), 'bi-journal-text'),
-        ] %}
-        <div class="col-6 col-md-3">
-            <a href="{{ url }}" class="card text-decoration-none h-100">
-                <div class="card-body text-center py-4">
-                    <i class="bi {{ icon }} text-accent fs-1 d-block mb-2"></i>
-                    <span class="text-white small">{{ title }}</span>
-                </div>
-            </a>
-        </div>
-        {% endfor %}
-    </div>
+    <dl class="figures">
+        <div><dt>Users</dt><dd>{{ stats.total_users }}</dd></div>
+        <div><dt>With auto-trading on</dt><dd>{{ stats.auto_trading_users }}</dd></div>
+        <div><dt>Published now</dt><dd>{{ stats.published_recommendations }}</dd></div>
+        <div><dt>Orders placed</dt><dd>{{ stats.total_orders }}</dd></div>
+    </dl>
 
-    <!-- Recent Audit Logs -->
-    <div class="card">
-        <div class="card-header py-3">
-            <h6 class="mb-0 text-white"><i class="bi bi-journal-text text-accent me-2"></i>Recent Activity</h6>
-        </div>
+    <section class="panel">
+        <div class="panel-head"><h2>Recent activity</h2><a href="{{ url_for('admin.audit_logs') }}">Full audit log</a></div>
         <div class="table-responsive">
-            <table class="table table-hover mb-0">
-                <thead><tr>
-                    <th>Action</th><th>User ID</th><th>IP</th><th>Time</th>
-                </tr></thead>
+            <table class="table">
+                <thead><tr><th>Time (IST)</th><th>Action</th><th>User ID</th><th>Details</th></tr></thead>
                 <tbody>
                 {% for log in recent_logs %}
                 <tr>
-                    <td><span class="badge bg-secondary">{{ log.action }}</span></td>
-                    <td class="text-muted">{{ log.user_id or '—' }}</td>
-                    <td class="text-muted">{{ log.ip_address or '—' }}</td>
-                    <td class="text-muted small">{{ log.created_at.strftime('%d %b %H:%M') }}</td>
+                    <td class="text-nowrap">{{ log.created_at|ist('%d %b, %H:%M') }}</td>
+                    <td>{{ log.action|replace('_', ' ')|capitalize }}</td>
+                    <td>{{ log.user_id or '—' }}</td>
+                    <td class="muted">{{ (log.details or {}).message or '' }}</td>
                 </tr>
+                {% else %}
+                <tr><td colspan="4" class="muted">Nothing has happened yet</td></tr>
                 {% endfor %}
                 </tbody>
             </table>
         </div>
-    </div>
+    </section>
 </div>
 {% endblock %}

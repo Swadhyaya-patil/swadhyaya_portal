@@ -6,7 +6,7 @@ from flask_login import login_required, current_user
 from app import db
 from app.models import (
     BrokerAccount, Recommendation, Order, Trade, PortfolioSnapshot,
-    RecommendationStatus, TradeStatus, BrokerName
+    RecommendationStatus, ACTIVE_TRADE_STATUSES, BrokerName
 )
 from app.brokers.factory import encrypt_credential, get_broker, SUPPORTED_BROKERS
 from datetime import datetime, date
@@ -26,9 +26,9 @@ def dashboard():
     ).order_by(Recommendation.publish_date.desc()).limit(5).all()
 
     # User's open trades
-    open_trades = Trade.query.filter_by(
-        user_id=current_user.id,
-        status=TradeStatus.OPEN
+    open_trades = Trade.query.filter(
+        Trade.user_id == current_user.id,
+        Trade.status.in_(ACTIVE_TRADE_STATUSES)
     ).order_by(Trade.opened_at.desc()).limit(10).all()
 
     # Recent orders

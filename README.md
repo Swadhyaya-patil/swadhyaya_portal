@@ -193,6 +193,62 @@ docker-compose down -v        # Stop + delete volumes
 
 ---
 
+### 5. Upgrade an existing installation
+
+New columns must exist before the new code starts, so run `upgrade_db` before `up`. It is safe to re-run.
+
+```bash
+docker-compose build
+docker-compose run --rm web python manage.py upgrade_db
+docker-compose up -d
+```
+
+---
+
+## Sending Recommendations from Another Machine
+
+1. Run `python manage.py generate_api_key`. Put the hash in the server's `.env` as
+   `RECOMMENDATION_API_KEY_HASH`, then run `docker-compose up -d`. Keep the key on the sending machine.
+2. Send recommendations over HTTPS:
+
+```python
+import os, requests
+
+r = requests.post(
+    "https://swadhyaya.in/api/v1/recommendations",
+    headers={"Authorization": f"Bearer {os.environ['SWADHYAYA_API_KEY']}"},
+    json={
+        "external_id": "2026-12-21-INFY",   # your unique ID; makes retries safe
+        "symbol": "INFY",
+        "entry_price": 1445,
+        "target_price": 1580,
+        "stop_loss": 1380,
+        "expiry_date": "2026-12-31",
+        # optional: exchange (NSE), trailing_stop_pct (5), risk_category (medium), reasoning
+    },
+    timeout=15,
+)
+print(r.status_code, r.json())
+```
+
+| Status | Meaning |
+|--------|---------|
+| 201 | Saved as a draft |
+| 200 | `external_id` already exists; the saved recommendation is returned unchanged |
+| 400 | Invalid data; see `error` |
+| 401 | Missing or wrong key |
+| 429 | More than 60 requests in an hour |
+
+Recommendations arrive as **drafts**. Nothing is traded until an admin publishes them.
+
+## Position Sizing
+
+Each trade is for **1 share** until an admin sets the user's capital and % per trade on the Users page.
+After that: `quantity = floor(capital × % / live price)`. If one share costs more than the limit, the
+trade is skipped and recorded in the audit log.
+
+---
+
 ## Adding a New Broker
 
 1. Create `app/brokers/zerodha.py` implementing `BrokerInterface`

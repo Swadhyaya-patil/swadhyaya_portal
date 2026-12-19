@@ -28,6 +28,10 @@ class User(UserMixin, db.Model):
     is_verified = db.Column(db.Boolean, default=False, nullable=False)
     auto_trading_enabled = db.Column(db.Boolean, default=False, nullable=False)
     
+    # Position sizing, set by an admin. Until both are set, trades are for 1 share.
+    trading_capital = db.Column(db.Numeric(14, 2), nullable=True)
+    max_trade_pct = db.Column(db.Numeric(5, 2), nullable=True)  # % of capital per recommendation
+
     # Notification preferences
     notify_telegram = db.Column(db.Boolean, default=True)
     notify_email = db.Column(db.Boolean, default=True)
@@ -52,6 +56,13 @@ class User(UserMixin, db.Model):
 
     def is_admin(self):
         return self.role in [UserRole.ADMIN, UserRole.SUPERADMIN]
+
+    @property
+    def max_trade_amount(self):
+        """Most this user may spend on one recommendation, or None if not configured."""
+        if self.trading_capital is None or self.max_trade_pct is None:
+            return None
+        return self.trading_capital * self.max_trade_pct / 100
 
     def __repr__(self):
         return f'<User {self.email}>'

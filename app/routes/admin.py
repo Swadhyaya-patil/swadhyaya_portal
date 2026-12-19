@@ -11,7 +11,9 @@ from app.models import (
     RecommendationStatus, RiskCategory
 )
 from app.notifications.telegram import send_group_recommendation
+from app.services.recommendations import parse_recommendation
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 
 admin_bp = Blueprint('admin', __name__)
 
@@ -26,42 +28,6 @@ def admin_required(f):
     return decorated_function
 
 
-def _parse_recommendation_form(form):
-    """Parse and validate the recommendation form. Raises ValueError with a readable message."""
-    symbol = form.get('symbol', '').upper().strip()
-    if not symbol:
-        raise ValueError('Symbol is required.')
-    try:
-        entry = float(form['entry_price'])
-        target = float(form['target_price'])
-        stop_loss = float(form['stop_loss'])
-        tsl_pct = float(form.get('trailing_stop_pct') or 5)
-        quantity = int(form.get('quantity') or 1)
-    except (KeyError, ValueError):
-        raise ValueError('Prices, trailing stop % and quantity must be numbers.')
-    try:
-        expiry = datetime.strptime(form.get('expiry_date', ''), '%Y-%m-%d')
-    except ValueError:
-        raise ValueError('Expiry date must be a valid date (YYYY-MM-DD).')
-    try:
-        risk = RiskCategory(form.get('risk_category', 'medium'))
-    except ValueError:
-        raise ValueError('Invalid risk category.')
-
-    if min(entry, target, stop_loss) <= 0:
-        raise ValueError('Prices must be greater than zero.')
-    if not stop_loss < entry < target:
-        raise ValueError('Stop-loss must be below the entry price, and the target above it.')
-    if not 0 < tsl_pct < 100:
-        raise ValueError('Trailing stop % must be between 0 and 100.')
-    if quantity < 1:
-        raise ValueError('Quantity must be at least 1.')
-
-    return dict(symbol=symbol, entry_price=entry, target_price=target, stop_loss=stop_loss,
-                trailing_stop_pct=tsl_pct, quantity_suggested=quantity, risk_category=risk,
-                reasoning=form.get('reasoning', ''), expiry_date=expiry)
-
-
 @admin_bp.route('/')
 @login_required
 @admin_required
@@ -73,6 +39,8 @@ def dashboard():
         'total_recommendations': Recommendation.query.count(),
         'published_recommendations': Recommendation.query.filter_by(
             status=RecommendationStatus.PUBLISHED).count(),
+        'draft_recommendations': Recommendation.query.filter_by(
+            status=RecommendationStatus.DRAFT).count(),
         'total_orders': Order.query.count(),
         'total_trades': Trade.query.count(),
     }
@@ -95,8 +63,7 @@ def new_recommendation():
     if request.method == 'POST':
         try:
             rec = Recommendation(
-                **_parse_recommendation_form(request.form),
-                exchange=request.form.get('exchange', 'NSE').upper(),
+                **parse_recommendation(request.form),
                 created_by=current_user.id,
                 status=RecommendationStatus.DRAFT
             )
@@ -133,7 +100,7 @@ def edit_recommendation(rec_id):
 
     if request.method == 'POST':
         try:
-            fields = _parse_recommendation_form(request.form)
+            fields = parse_recommendation(request.form)
         except ValueError as e:
             flash(f'Error updating recommendation: {e}', 'danger')
             return render_template('admin/edit_recommendation.html',
@@ -246,6 +213,44 @@ def toggle_user(user_id):
     db.session.commit()
     status = 'activated' if user.is_active else 'deactivated'
     flash(f'User {user.email} {status}.', 'info')
+    return redirect(url_for('admin.users'))
+
+
+@admin_bp.route('/users/<int:user_id>/allocation', methods=['POST'])
+@login_required
+@admin_required
+def update_allocation(user_id):
+    """Set a user's capital and the % of it one recommendation may use. Both blank = 1 share per trade."""
+    user = User.query.get_or_404(user_id)
+    capital_raw = request.form.get('trading_capital', '').strip()
+    pct_raw = request.form.get('max_trade_pct', '').strip()
+
+    if not capital_raw and not pct_raw:
+        capital = pct = None
+    else:
+        try:
+            capital, pct = Decimal(capital_raw), Decimal(pct_raw)
+            valid = (capital.is_finite() and pct.is_finite()
+                     and 1 <= capital < 10 ** 12 and Decimal('0.01') <= pct <= 100)
+        except InvalidOperation:
+            valid = False
+        if not valid:
+            flash('Enter capital of at least ₹1 and a % per trade from 0.01 to 100, '
+                  'or leave both blank for 1 share per trade.', 'danger')
+            return redirect(url_for('admin.users'))
+
+    user.trading_capital = capital
+    user.max_trade_pct = pct
+    db.session.add(AuditLog(user_id=current_user.id, action='USER_ALLOCATION_UPDATED',
+                            entity_type='User', entity_id=user.id,
+                            details={'trading_capital': str(capital) if capital is not None else None,
+                                     'max_trade_pct': str(pct) if pct is not None else None},
+                            ip_address=request.remote_addr))
+    db.session.commit()
+    if capital is None:
+        flash(f'{user.username} will buy 1 share per recommendation.', 'success')
+    else:
+        flash(f'{user.username} can spend up to ₹{user.max_trade_amount:,.2f} per recommendation.', 'success')
     return redirect(url_for('admin.users'))
 
 

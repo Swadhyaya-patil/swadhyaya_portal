@@ -1,0 +1,318 @@
+"""Trade lifecycle against a fake broker. Run with: python -m unittest discover tests"""
+import itertools
+import os
+import unittest
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import patch
+
+os.environ['REDIS_URL'] = 'memory://'
+
+from app import create_app, db
+from app.brokers.angelone import AngelOneBroker
+from app.brokers.base import Holding, OrderRequest, OrderResponse, OrderState
+from app.models import (
+    AuditLog, BrokerAccount, BrokerName, Notification, NotificationStatus, Order, OrderStatus,
+    Recommendation, Trade, TradeStatus, User, UserRole
+)
+from app.services import trade_engine
+from app.services.trade_engine import IST, TradeExecutor
+
+
+class FakeBroker:
+    def __init__(self):
+        self.book, self.requests, self.ltp, self.holdings = {}, {}, 100.0, 0
+        self.buy_state = 'COMPLETE'
+        self.next_response = None
+        self.cancel_works = True
+        self.ids = itertools.count(1)
+
+    def place_order(self, req):
+        if self.next_response:
+            return self.next_response
+        oid = f'B{next(self.ids)}'
+        self.requests[oid] = req
+        if req.order_type == 'BUY':
+            filled = req.quantity if self.buy_state == 'COMPLETE' else 0
+            self.book[oid] = OrderState(self.buy_state, filled, self.ltp)
+        else:
+            self.book[oid] = OrderState('OPEN', 0, None)
+        return OrderResponse(True, oid, 'PLACED', 'ok')
+
+    def cancel_order(self, oid, order_variety='NORMAL'):
+        assert order_variety == 'STOPLOSS'
+        if not self.cancel_works or self.book[oid].status != 'OPEN':
+            return OrderResponse(False, oid, 'FAILED', 'cannot cancel')
+        self.book[oid].status = 'CANCELLED'
+        return OrderResponse(True, oid, 'CANCELLED', 'ok')
+
+    def get_order_status(self, oid):
+        return self.book.get(oid)
+
+    def get_ltp(self, symbol, exchange):
+        return self.ltp
+
+    def get_funds(self):
+        return {'available_cash': 1_000_000}
+
+    def get_holdings(self):
+        return [Holding('INFY-EQ', 'NSE', self.holdings, 100, 0, 0)]
+
+    def sells(self):
+        return [o for o, r in self.requests.items() if r.order_type == 'SELL']
+
+    def live_sells(self):
+        return [o for o in self.sells() if o in self.book and self.book[o].status == 'OPEN']
+
+
+class LifecycleTest(unittest.TestCase):
+    def setUp(self):
+        self.ctx = create_app('testing').app_context()
+        self.ctx.push()
+        db.create_all()
+        self.user = User(email='a@x.in', username='a', password_hash='x', role=UserRole.ADMIN,
+                         trading_capital=10000, max_trade_pct=10)  # 10 shares at 100
+        db.session.add(self.user)
+        db.session.commit()
+        self.rec = Recommendation(symbol='INFY', entry_price=100, target_price=150, stop_loss=90,
+                                  trailing_stop_pct=5, created_by=self.user.id)
+        db.session.add(self.rec)
+        db.session.commit()
+        self.broker = FakeBroker()
+        self.now = datetime.now(IST).replace(hour=11, minute=0)
+        for p in (patch.object(trade_engine, 'get_broker', return_value=self.broker),
+                  patch.object(trade_engine, 'ist_now', lambda: self.now),
+                  patch.object(trade_engine, 'market_is_open', lambda: self.now.hour < 15),
+                  patch.object(trade_engine.time, 'sleep')):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def tearDown(self):
+        db.session.remove()
+        db.drop_all()
+        self.ctx.pop()
+
+    def executor(self):
+        return TradeExecutor(SimpleNamespace(id=1))
+
+    def buy(self):
+        self.executor().execute_recommendation(self.rec, self.user)
+        return Trade.query.first()
+
+    def tick(self, trade, price=None):
+        if price:
+            self.broker.ltp = price
+        return self.executor().update_trailing_stoploss(trade)
+
+    def age_orders(self):
+        """Pretend all orders are from yesterday: the broker's book only lists today's."""
+        yesterday = self.now.astimezone(timezone.utc).replace(tzinfo=None) - timedelta(days=1)
+        for o in Order.query.all():
+            o.created_at = yesterday
+        db.session.commit()
+        self.broker.book.clear()
+
+    def actions(self):
+        return [a.action for a in AuditLog.query.all()]
+
+    def test_sold_trade_closes_and_never_sells_again(self):
+        trade = self.buy()
+        self.broker.book[self.broker.sells()[0]] = OrderState('COMPLETE', 10, 89.5)
+        self.tick(trade, 200)
+        self.assertEqual(trade.status, TradeStatus.CLOSED)
+        self.assertEqual((float(trade.sell_price), float(trade.pnl), float(trade.pnl_pct)),
+                         (89.5, -105, -10.5))
+        self.assertIsNotNone(trade.closed_at)
+        self.tick(trade, 300)
+        self.assertEqual(len(self.broker.sells()), 1)
+        self.executor().execute_recommendation(self.rec, self.user)
+        self.assertEqual(len(self.broker.requests), 2)  # not bought again either
+
+    def test_trailing_stop_replaces_order(self):
+        trade = self.buy()
+        self.assertTrue(self.tick(trade, 120))
+        self.assertEqual(float(trade.current_tsl), 114)
+        self.assertEqual((len(self.broker.sells()), len(self.broker.live_sells())), (2, 1))
+        self.assertFalse(self.tick(trade, 116))
+        self.assertEqual(len(self.broker.sells()), 2)
+
+    def test_no_second_order_if_cancel_fails(self):
+        trade = self.buy()
+        self.broker.cancel_works = False
+        self.assertFalse(self.tick(trade, 120))
+        self.assertEqual(len(self.broker.sells()), 1)
+
+    def test_shares_sold_while_cancelling(self):
+        trade = self.buy()
+        sl = self.broker.sells()[0]
+
+        def cancel(oid, order_variety):
+            self.broker.book[oid] = OrderState('COMPLETE', 10, 90)
+            return OrderResponse(True, oid, 'CANCELLED', 'ok')
+        self.broker.cancel_order = cancel
+        self.tick(trade, 120)
+        self.assertEqual((trade.status, self.broker.sells()), (TradeStatus.CLOSED, [sl]))
+
+    def test_partial_sale_protects_only_the_rest(self):
+        trade = self.buy()
+        self.broker.book[self.broker.sells()[0]] = OrderState('CANCELLED', 4, 90)
+        self.tick(trade)
+        self.assertEqual(trade.status, TradeStatus.PARTIALLY_CLOSED)
+        self.assertEqual(self.broker.requests[self.broker.sells()[1]].quantity, 6)
+        self.broker.book[self.broker.sells()[1]] = OrderState('COMPLETE', 6, 80)
+        self.tick(trade)
+        self.assertEqual((trade.status, float(trade.sell_price), float(trade.pnl)),
+                         (TradeStatus.CLOSED, 84, -160))
+
+    def test_day_order_expires_and_is_replaced_next_morning(self):
+        trade = self.buy()
+        self.now = self.now.replace(hour=18)
+        self.assertTrue(self.executor().sync_trade(trade))
+        self.assertEqual(Order.query.filter_by(is_stoploss=True).one().status, OrderStatus.CANCELLED)
+        self.assertFalse(self.tick(trade))  # market closed: nothing placed
+        self.assertEqual(len(self.broker.sells()), 1)
+        self.now = self.now.replace(hour=11)
+        self.broker.book.clear()
+        self.tick(trade)
+        self.assertEqual(len(self.broker.live_sells()), 1)
+
+    def test_missed_reconciliation_uses_holdings(self):
+        trade = self.buy()
+        self.age_orders()
+        self.tick(trade)
+        self.tick(trade)
+        self.assertEqual(len(self.broker.sells()), 1)  # not held any more: do not sell
+        self.assertEqual(self.actions().count('TRADE_NEEDS_REVIEW'), 1)
+        self.broker.holdings = 10
+        self.tick(trade)
+        self.assertEqual(len(self.broker.live_sells()), 1)
+
+    def test_broker_outage_changes_nothing(self):
+        trade = self.buy()
+        with patch.object(self.broker, 'get_order_status', side_effect=RuntimeError('down')):
+            self.assertFalse(self.tick(trade, 200))
+        self.assertEqual((trade.status, len(self.broker.sells())), (TradeStatus.OPEN, 1))
+
+    def test_rejected_buy_places_no_stoploss(self):
+        self.broker.buy_state = 'REJECTED'
+        trade = self.buy()
+        self.assertEqual((trade.status, trade.sell_price), (TradeStatus.CLOSED, None))
+        self.assertEqual(self.broker.sells(), [])
+
+    def test_slow_buy_gets_stoploss_later(self):
+        self.broker.buy_state = 'OPEN'
+        trade = self.buy()
+        self.assertEqual(self.broker.sells(), [])
+        self.broker.book['B1'] = OrderState('COMPLETE', 10, 101)
+        self.tick(trade)
+        self.assertEqual((float(trade.buy_price), len(self.broker.live_sells())), (101, 1))
+
+    def test_unconfirmed_order_is_not_retried(self):
+        calls = []
+
+        def timeout(req):
+            calls.append(req)
+            return OrderResponse(False, None, 'ERROR', 'timeout')
+        self.broker.place_order = timeout
+        self.buy()
+        self.buy()
+        self.assertEqual(len(calls), 1)
+        self.assertIn('ORDER_UNCONFIRMED', self.actions())
+
+    def test_refused_stoploss_gives_up_and_alerts(self):
+        trade = self.buy()
+        self.broker.book[self.broker.sells()[0]].status = 'REJECTED'
+        self.broker.next_response = OrderResponse(False, None, 'FAILED', 'bad price')
+        for _ in range(6):
+            self.tick(trade)
+        self.assertEqual(Order.query.filter_by(is_stoploss=True).count(), 3)
+        self.assertEqual(self.actions().count('STOPLOSS_FAILED'), 1)
+
+    def test_price_gapped_below_stop_alerts(self):
+        trade = self.buy()
+        self.broker.book[self.broker.sells()[0]].status = 'CANCELLED'
+        self.tick(trade, 80)
+        self.assertEqual(len(self.broker.sells()), 1)
+        self.assertIn('STOPLOSS_BREACHED', self.actions())
+
+    def test_concurrent_worker_cannot_place_a_second_stoploss(self):
+        trade = self.buy()
+        self.broker.book[self.broker.sells()[0]].status = 'CANCELLED'
+        ex = self.executor()
+        ex.sync_trade(trade)
+        stale = ex._exit_orders(trade)
+        self.assertIsNotNone(ex._place_stoploss(trade))
+        with patch.object(ex, '_exit_orders', return_value=stale):  # what a racing worker saw
+            self.assertIsNone(ex._place_stoploss(trade))
+        self.assertEqual(len(self.broker.live_sells()), 1)
+
+    def test_telegram_status_is_saved(self):
+        self.user.telegram_chat_id = '1'
+        with patch.object(trade_engine, 'send_telegram_message', return_value=True):
+            self.buy()
+        self.assertEqual(Notification.query.one().status, NotificationStatus.SENT)
+
+    def test_scheduled_tasks_close_sold_trades(self):
+        from celery import Celery
+        from tasks.celery_tasks import register_tasks
+        db.session.add(BrokerAccount(user_id=self.user.id, broker_name=BrokerName.ANGELONE,
+                                     client_id='x', is_active=True, is_verified=True))
+        db.session.commit()
+        trade = self.buy()
+        _, trailing, _, reconcile = register_tasks(Celery(set_as_current=False))
+        trailing.run()
+        self.assertEqual(trade.status, TradeStatus.OPEN)
+        self.broker.book[self.broker.live_sells()[0]] = OrderState('COMPLETE', 10, 90)
+        reconcile.run()
+        self.assertEqual(trade.status, TradeStatus.CLOSED)
+
+
+class AngelOneTest(unittest.TestCase):
+    """The real SmartAPI client with only its HTTP call replaced."""
+
+    def setUp(self):
+        from SmartApi import SmartConnect
+        self.broker = AngelOneBroker('k', 'c', 'p', 't')
+        self.broker._authenticated = True
+        self.broker.smart_api = SmartConnect.__new__(SmartConnect)
+        self.calls = []
+
+    def reply(self, data):
+        from SmartApi import SmartConnect
+
+        def request(_self, route, method, params=None):
+            self.calls.append((route, params))
+            if isinstance(data, Exception):
+                raise data
+            return data
+        return patch.object(SmartConnect, '_request', request)
+
+    def place(self, **kw):
+        return self.broker.place_order(OrderRequest('INFY', 'NSE', 'SELL', 1, 99, 100, **kw))
+
+    def test_place_order(self):
+        with self.reply({'status': True, 'data': {'orderid': '123'}}):
+            r = self.place(order_variety='STOPLOSS')
+        self.assertEqual((r.success, r.broker_order_id), (True, '123'))
+        self.assertEqual(self.calls[0][1]['ordertype'], 'STOPLOSS_LIMIT')
+        with self.reply({'status': False, 'message': 'no funds', 'data': None}):
+            r = self.place()
+        self.assertEqual((r.success, r.status, r.message), (False, 'FAILED', 'no funds'))
+        with self.reply(TimeoutError('slow')):
+            self.assertEqual(self.place().status, 'ERROR')
+
+    def test_order_status(self):
+        rows = [{'orderid': '1', 'orderstatus': 'complete', 'filledshares': '5', 'averageprice': 101.5},
+                {'orderid': '2', 'orderstatus': 'trigger pending', 'filledshares': '0', 'averageprice': 0}]
+        with self.reply({'status': True, 'data': rows}):
+            self.assertEqual(self.broker.get_order_status('1'), OrderState('COMPLETE', 5, 101.5))
+            self.assertEqual(self.broker.get_order_status('2'), OrderState('OPEN', 0, None))
+            self.assertIsNone(self.broker.get_order_status('3'))
+        with self.reply({'status': True, 'data': None}):
+            self.assertIsNone(self.broker.get_order_status('1'))
+        with self.reply({'status': False, 'message': 'down'}), self.assertRaises(RuntimeError):
+            self.broker.get_order_status('1')
+
+
+if __name__ == '__main__':
+    unittest.main()

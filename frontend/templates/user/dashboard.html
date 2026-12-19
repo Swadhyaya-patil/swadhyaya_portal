@@ -1,139 +1,89 @@
 {% extends 'base.html' %}
+{% from '_macros.html' import rail, risk, at_stop %}
 {% block title %}Dashboard – Swadhyaya{% endblock %}
 {% block content %}
-<div class="container py-5">
-
-    <!-- Header -->
-    <div class="d-flex justify-content-between align-items-start mb-4 flex-wrap gap-3">
+{% set brokers = broker_accounts|selectattr('is_active')|list %}
+{% set verified = brokers|selectattr('is_verified')|list %}
+{% set ready = verified and current_user.auto_trading_enabled %}
+<div class="container page">
+    <div class="page-head">
         <div>
-            <h4 class="text-white mb-1">Welcome back, {{ current_user.full_name or current_user.username }} 👋</h4>
-            <p class="text-muted mb-0">{{ "Today" }}, {{ now().strftime('%d %B %Y') if now is defined else '' }}</p>
+            <h1>Hello, {{ current_user.full_name or current_user.username }}</h1>
+            <p>{{ now.strftime('%A, %d %B %Y') }}</p>
         </div>
-        <div class="d-flex gap-2 flex-wrap">
-            {% if current_user.auto_trading_enabled %}
-            <span class="badge bg-success py-2 px-3 fs-6"><i class="bi bi-robot me-1"></i>Auto-Trading ON</span>
-            {% else %}
-            <span class="badge bg-secondary py-2 px-3 fs-6"><i class="bi bi-pause-circle me-1"></i>Auto-Trading OFF</span>
-            {% endif %}
-            {% if not broker_accounts %}
-            <a href="{{ url_for('user.connect_broker') }}" class="btn btn-primary btn-sm">
-                <i class="bi bi-plug me-1"></i>Connect Broker
-            </a>
-            {% endif %}
-        </div>
+        {% if ready %}
+        <p class="m-0"><span class="tag tag-good">Auto-trading is on</span>
+            {% if current_user.max_trade_amount is not none %}Up to {{ current_user.max_trade_amount|inr(0) }} per trade{% else %}1 share per trade{% endif %}</p>
+        {% endif %}
     </div>
 
-    <!-- Stats Row -->
+    {% if not ready %}
+    <section class="panel mb-4">
+        <div class="panel-body pb-3">
+            <h2 class="mb-1">Finish setting up auto-trading</h2>
+            <p class="muted m-0">No trades are placed for you until both steps are done.</p>
+        </div>
+        <ul class="steps">
+            <li class="{{ 'done' if verified }}">
+                <span><i class="bi {{ 'bi-check-circle-fill' if verified else 'bi-circle' }}" aria-hidden="true"></i>
+                {% if verified %}Broker connected{% elif brokers %}Your broker login failed. Disconnect it in Settings, then connect again.{% else %}Connect your broker{% endif %}</span>
+                {% if not verified %}<a class="btn btn-primary btn-sm" href="{{ url_for('user.settings') if brokers else url_for('user.connect_broker') }}">{{ 'Open Settings' if brokers else 'Connect broker' }}</a>{% endif %}
+            </li>
+            <li class="{{ 'done' if current_user.auto_trading_enabled }}">
+                <span><i class="bi {{ 'bi-check-circle-fill' if current_user.auto_trading_enabled else 'bi-circle' }}" aria-hidden="true"></i>
+                {{ 'Auto-trading is on' if current_user.auto_trading_enabled else 'Turn on auto-trading' }}</span>
+                {% if not current_user.auto_trading_enabled %}<a class="btn btn-quiet btn-sm" href="{{ url_for('user.settings') }}">Open Settings</a>{% endif %}
+            </li>
+        </ul>
+    </section>
+    {% endif %}
+
     {% if snapshot %}
-    <div class="row g-3 mb-4">
-        <div class="col-6 col-md-3">
-            <div class="stat-card text-center">
-                <div class="text-muted small mb-1">Portfolio Value</div>
-                <div class="value text-white">₹{{ "%.0f"|format(snapshot.total_value or 0) }}</div>
-            </div>
-        </div>
-        <div class="col-6 col-md-3">
-            <div class="stat-card text-center">
-                <div class="text-muted small mb-1">Total P&L</div>
-                <div class="value {{ 'text-success' if (snapshot.pnl or 0) >= 0 else 'text-danger' }}">
-                    {{ '+' if (snapshot.pnl or 0) >= 0 }}₹{{ "%.0f"|format(snapshot.pnl or 0) }}
-                </div>
-            </div>
-        </div>
-        <div class="col-6 col-md-3">
-            <div class="stat-card text-center">
-                <div class="text-muted small mb-1">P&L %</div>
-                <div class="value {{ 'text-success' if (snapshot.pnl_pct or 0) >= 0 else 'text-danger' }}">
-                    {{ '+' if (snapshot.pnl_pct or 0) >= 0 }}{{ "%.2f"|format(snapshot.pnl_pct or 0) }}%
-                </div>
-            </div>
-        </div>
-        <div class="col-6 col-md-3">
-            <div class="stat-card text-center">
-                <div class="text-muted small mb-1">Open Trades</div>
-                <div class="value text-accent">{{ open_trades|length }}</div>
-            </div>
-        </div>
-    </div>
+    <dl class="figures">
+        <div><dt>Portfolio value</dt><dd>{{ (snapshot.total_value or 0)|inr(0) }}</dd></div>
+        <div><dt>Profit or loss</dt><dd class="{{ 'gain' if (snapshot.pnl or 0) >= 0 else 'loss' }}">{{ (snapshot.pnl or 0)|inr(0, signed=true) }}</dd></div>
+        <div><dt>Return</dt><dd class="{{ 'gain' if (snapshot.pnl_pct or 0) >= 0 else 'loss' }}">{{ ('%+.2f'|format(snapshot.pnl_pct or 0))|replace('-', '−') }}%</dd></div>
+    </dl>
     {% endif %}
 
     <div class="row g-4">
-        <!-- Latest Recommendations -->
         <div class="col-lg-7">
-            <div class="card h-100">
-                <div class="card-header d-flex justify-content-between align-items-center py-3">
-                    <h6 class="mb-0 text-white"><i class="bi bi-graph-up text-accent me-2"></i>Active Recommendations</h6>
-                    <a href="{{ url_for('user.recommendations') }}" class="btn btn-sm btn-outline-secondary">View All</a>
+            <section class="panel">
+                <div class="panel-head"><h2>Open trades</h2><a href="{{ url_for('user.trades') }}">All trades</a></div>
+                {% if open_trades %}
+                <div class="table-responsive">
+                    <table class="table table-stack">
+                        <thead><tr><th>Stock</th><th class="num">Bought at</th><th class="num">Stop-loss now</th><th class="num">If stop-loss hits</th></tr></thead>
+                        <tbody>
+                        {% for trade in open_trades %}
+                        <tr>
+                            <td><strong>{{ trade.symbol }}</strong><br><span class="muted">{{ trade.quantity }} share{{ 's' if trade.quantity != 1 }}</span></td>
+                            <td data-label="Bought at" class="num">{{ trade.buy_price|inr }}</td>
+                            <td data-label="Stop-loss now" class="num stop">{{ trade.current_tsl|inr }}</td>
+                            <td data-label="If stop-loss hits" class="num">{{ at_stop(trade) }}</td>
+                        </tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
                 </div>
-                <div class="card-body p-0">
-                    {% if recommendations %}
-                    <div class="table-responsive">
-                        <table class="table table-hover mb-0">
-                            <thead><tr>
-                                <th>Symbol</th><th>Entry</th><th>Target</th><th>TSL%</th><th>Risk</th>
-                            </tr></thead>
-                            <tbody>
-                            {% for rec in recommendations %}
-                            <tr>
-                                <td><strong class="text-white">{{ rec.symbol }}</strong> <small class="text-muted">{{ rec.exchange }}</small></td>
-                                <td class="text-white">₹{{ rec.entry_price }}</td>
-                                <td class="text-success">₹{{ rec.target_price }}</td>
-                                <td class="text-warning">{{ rec.trailing_stop_pct }}%</td>
-                                <td>
-                                    <span class="badge badge-{{ rec.risk_category.value }}">{{ rec.risk_category.value|title }}</span>
-                                </td>
-                            </tr>
-                            {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                    {% else %}
-                    <div class="text-center py-5 text-muted">
-                        <i class="bi bi-inbox fs-1 d-block mb-3"></i>No active recommendations yet
-                    </div>
-                    {% endif %}
-                </div>
-            </div>
+                {% else %}
+                <div class="empty"><strong>No open trades</strong><p>Buys run at 9:15 am, Monday to Friday.</p></div>
+                {% endif %}
+            </section>
         </div>
-
-        <!-- Open Trades -->
         <div class="col-lg-5">
-            <div class="card h-100">
-                <div class="card-header d-flex justify-content-between align-items-center py-3">
-                    <h6 class="mb-0 text-white"><i class="bi bi-activity text-accent me-2"></i>Open Trades</h6>
-                    <a href="{{ url_for('user.trades') }}" class="btn btn-sm btn-outline-secondary">All Trades</a>
+            <section class="panel">
+                <div class="panel-head"><h2>Recommendations</h2><a href="{{ url_for('user.recommendations') }}">See all</a></div>
+                {% for rec in recommendations %}
+                <div class="call">
+                    <div class="call-head"><h3>{{ rec.symbol }}</h3>{{ risk(rec.risk_category) }}</div>
+                    {{ rail(rec.stop_loss, rec.entry_price, rec.target_price) }}
                 </div>
-                <div class="card-body">
-                    {% if open_trades %}
-                    {% for trade in open_trades %}
-                    <div class="d-flex justify-content-between align-items-center mb-3 p-3 rounded" style="background: rgba(255,255,255,0.03); border: 1px solid var(--border);">
-                        <div>
-                            <div class="fw-bold text-white">{{ trade.symbol }}</div>
-                            <small class="text-muted">Qty: {{ trade.quantity }} · Bought @ ₹{{ trade.buy_price }}</small>
-                        </div>
-                        <div class="text-end">
-                            <div class="text-danger small">TSL: ₹{{ trade.current_tsl }}</div>
-                            <small class="text-muted">{{ trade.opened_at.strftime('%d %b') }}</small>
-                        </div>
-                    </div>
-                    {% endfor %}
-                    {% else %}
-                    <div class="text-center py-4 text-muted">
-                        <i class="bi bi-wallet2 fs-2 d-block mb-2"></i>No open trades
-                    </div>
-                    {% endif %}
-                </div>
-            </div>
+                {% else %}
+                <div class="empty"><strong>Nothing published right now</strong><p>New recommendations appear here.</p></div>
+                {% endfor %}
+            </section>
         </div>
     </div>
-
-    <!-- Broker status -->
-    {% if not broker_accounts %}
-    <div class="alert mt-4" style="background: rgba(245,158,11,0.1); border: 1px solid rgba(245,158,11,0.3); color: #f59e0b;">
-        <i class="bi bi-exclamation-triangle me-2"></i>
-        <strong>Connect your broker</strong> to enable automated trading.
-        <a href="{{ url_for('user.connect_broker') }}" class="btn btn-warning btn-sm ms-3">Connect Now</a>
-    </div>
-    {% endif %}
 </div>
 {% endblock %}

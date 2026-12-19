@@ -3,9 +3,9 @@ AngelOne Broker Implementation
 Uses SmartAPI (Angel Broking API)
 """
 from app.brokers.base import (
-    BrokerInterface, OrderRequest, OrderResponse, Position, Holding
+    BrokerInterface, OrderRequest, OrderResponse, OrderState, Position, Holding
 )
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict
 import logging
 import pyotp
 import time
@@ -76,13 +76,18 @@ class AngelOneBroker(BrokerInterface):
                 'AMO': 'AMO'
             }
 
+            if order.order_variety == 'STOPLOSS':
+                order_type = 'STOPLOSS_MARKET' if order.price is None else 'STOPLOSS_LIMIT'
+            else:
+                order_type = 'MARKET' if order.price is None else 'LIMIT'
+
             order_params = {
                 'variety': variety_map.get(order.order_variety, 'NORMAL'),
                 'tradingsymbol': order.symbol,
                 'symboltoken': self._get_token(order.symbol, order.exchange),
                 'transactiontype': order.order_type,
                 'exchange': order.exchange,
-                'ordertype': 'MARKET' if order.price is None else 'LIMIT',
+                'ordertype': order_type,
                 'producttype': product_map.get(order.product_type, 'DELIVERY'),
                 'duration': 'DAY',
                 'price': str(order.price) if order.price else '0',
@@ -94,13 +99,15 @@ class AngelOneBroker(BrokerInterface):
             if order.trigger_price:
                 order_params['triggerprice'] = str(order.trigger_price)
 
-            response = self.smart_api.placeOrder(order_params)
+            # Not placeOrder(): it returns only the order ID, and raises on a rejection, which
+            # would hide the reason and look the same as a timeout.
+            response = self.smart_api._postRequest('api.order.place', order_params)
             logger.info(f"AngelOne place_order response: {response}")
 
             if response.get('status'):
                 return OrderResponse(
                     success=True,
-                    broker_order_id=response.get('data', {}).get('orderid'),
+                    broker_order_id=response['data']['orderid'],
                     status='PLACED',
                     message='Order placed successfully',
                     raw_response=response
@@ -122,12 +129,12 @@ class AngelOneBroker(BrokerInterface):
                 message=str(e)
             )
 
-    def cancel_order(self, broker_order_id: str) -> OrderResponse:
+    def cancel_order(self, broker_order_id: str, order_variety: str = 'NORMAL') -> OrderResponse:
         self._ensure_authenticated()
         try:
             response = self.smart_api.cancelOrder(
                 order_id=broker_order_id,
-                variety='NORMAL'
+                variety=order_variety
             )
             if response.get('status'):
                 return OrderResponse(True, broker_order_id, 'CANCELLED', 'Order cancelled', response)
@@ -177,14 +184,23 @@ class AngelOneBroker(BrokerInterface):
         )
         return self.place_order(order)
 
-    def get_order_status(self, broker_order_id: str) -> Dict[str, Any]:
+    def get_order_status(self, broker_order_id: str) -> Optional[OrderState]:
         self._ensure_authenticated()
-        try:
-            response = self.smart_api.individual_order_details(broker_order_id)
-            return response.get('data', {})
-        except Exception as e:
-            logger.exception(f"AngelOne get_order_status error: {e}")
-            return {}
+        response = self.smart_api.orderBook()  # today's orders only
+        if not response.get('status'):
+            raise RuntimeError(f"AngelOne order book unavailable: {response.get('message')}")
+        for row in response.get('data') or []:
+            if str(row.get('orderid')) != str(broker_order_id):
+                continue
+            status = str(row.get('orderstatus') or row.get('status') or '').strip().upper()
+            return OrderState(
+                # Everything else ('open', 'trigger pending', ...) can still execute
+                status=status if status in ('COMPLETE', 'CANCELLED', 'REJECTED') else 'OPEN',
+                filled_quantity=int(row.get('filledshares') or 0),
+                average_price=float(row.get('averageprice') or 0) or None,
+                message=row.get('text') or ''
+            )
+        return None
 
     def get_positions(self) -> List[Position]:
         self._ensure_authenticated()

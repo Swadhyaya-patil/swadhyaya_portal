@@ -46,6 +46,9 @@ class BaseConfig:
     # Encryption key for broker credentials (Fernet)
     ENCRYPTION_KEY = os.environ.get('ENCRYPTION_KEY', '')
 
+    # SHA-256 of the key for POST /api/v1/recommendations. Empty = endpoint rejects everything.
+    RECOMMENDATION_API_KEY_HASH = os.environ.get('RECOMMENDATION_API_KEY_HASH', '')
+
     # Telegram
     TELEGRAM_BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '')
     TELEGRAM_GROUP_CHAT_ID = os.environ.get('TELEGRAM_GROUP_CHAT_ID', '')

@@ -1,36 +1,29 @@
 {% extends 'base.html' %}
+{% from '_macros.html' import rail, risk %}
 {% block title %}Recommendations – Swadhyaya{% endblock %}
 {% block content %}
-<div class="container py-5">
-    <h4 class="text-white mb-4"><i class="bi bi-graph-up text-accent me-2"></i>Active Recommendations</h4>
-    <div class="row g-4">
-    {% for rec in recommendations %}
-    <div class="col-md-6 col-lg-4">
-        <div class="card p-4 h-100">
-            <div class="d-flex justify-content-between align-items-start mb-3">
-                <div>
-                    <h5 class="text-white mb-0">{{ rec.symbol }}</h5>
-                    <small class="text-muted">{{ rec.exchange }}</small>
-                </div>
-                <span class="badge badge-{{ rec.risk_category.value }}">{{ rec.risk_category.value|title }} Risk</span>
+<div class="container page">
+    <div class="page-head"><h1>Recommendations</h1></div>
+    <div class="panel">
+        {% for rec in recommendations %}
+        <article class="call call-grid">
+            <div>
+                <div class="call-head justify-content-start"><h2 class="m-0">{{ rec.symbol }}</h2><span class="muted">{{ rec.exchange }}</span>{{ risk(rec.risk_category) }}</div>
+                <p class="muted mt-1 mb-2">Published {{ rec.publish_date|ist }}{% if rec.expiry_date %}, valid until {{ rec.expiry_date.strftime('%d %b %Y') }}{% endif %}</p>
+                {% if rec.reasoning %}
+                {% if rec.reasoning|length > 180 %}
+                <details><summary>{{ rec.reasoning[:150]|trim }}… <span class="text-decoration-underline">Read more</span></summary><p class="mt-2 mb-0">{{ rec.reasoning }}</p></details>
+                {% else %}<p class="mb-0">{{ rec.reasoning }}</p>{% endif %}
+                {% endif %}
             </div>
-            <div class="row g-2 mb-3">
-                <div class="col-6"><div class="text-muted small">Entry</div><div class="text-white fw-bold">₹{{ rec.entry_price }}</div></div>
-                <div class="col-6"><div class="text-muted small">Target</div><div class="text-success fw-bold">₹{{ rec.target_price }}</div></div>
-                <div class="col-6"><div class="text-muted small">Stop Loss</div><div class="text-danger fw-bold">₹{{ rec.stop_loss }}</div></div>
-                <div class="col-6"><div class="text-muted small">Trailing SL</div><div class="text-warning fw-bold">{{ rec.trailing_stop_pct }}%</div></div>
+            <div>
+                {{ rail(rec.stop_loss, rec.entry_price, rec.target_price) }}
+                <p class="muted mt-2 mb-0">The stop-loss then trails {{ '%g'|format(rec.trailing_stop_pct) }}% below the highest price.</p>
             </div>
-            {% if rec.reasoning %}
-            <p class="text-muted small border-top border-secondary pt-3">{{ rec.reasoning[:150] }}{% if rec.reasoning|length > 150 %}...{% endif %}</p>
-            {% endif %}
-            <div class="mt-auto text-muted small">Published {{ rec.publish_date.strftime('%d %b %Y') if rec.publish_date else '—' }}</div>
-        </div>
-    </div>
-    {% else %}
-    <div class="col-12 text-center py-5 text-muted">
-        <i class="bi bi-inbox fs-1 d-block mb-3"></i>No active recommendations at this time.
-    </div>
-    {% endfor %}
+        </article>
+        {% else %}
+        <div class="empty"><strong>Nothing published right now</strong><p>New recommendations appear here, and on Telegram if you have joined the group.</p></div>
+        {% endfor %}
     </div>
 </div>
 {% endblock %}

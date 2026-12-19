@@ -1,22 +1,24 @@
 {% extends 'base.html' %}
-{% block title %}Audit Logs – Admin{% endblock %}
+{% block title %}Audit log – Swadhyaya{% endblock %}
 {% block content %}
-<div class="container py-5">
-    <h4 class="text-white mb-4"><i class="bi bi-journal-text text-accent me-2"></i>Audit Logs</h4>
-    <div class="card">
+<div class="container page">
+    <div class="page-head"><div><h1>Audit log</h1><p>The latest 200 events, newest first</p></div></div>
+    <div class="panel">
         <div class="table-responsive">
-            <table class="table table-hover mb-0">
-                <thead><tr><th>Action</th><th>User</th><th>Entity</th><th>IP</th><th>Details</th><th>Time</th></tr></thead>
+            <table class="table">
+                <thead><tr><th>Time (IST)</th><th>Action</th><th>User ID</th><th>About</th><th>Details</th><th>IP address</th></tr></thead>
                 <tbody>
                 {% for log in logs %}
                 <tr>
-                    <td><span class="badge bg-secondary">{{ log.action }}</span></td>
-                    <td class="text-muted">{{ log.user_id or '—' }}</td>
-                    <td class="text-muted small">{{ log.entity_type or '—' }} {{ log.entity_id or '' }}</td>
-                    <td class="text-muted small">{{ log.ip_address or '—' }}</td>
-                    <td class="text-muted small">{{ log.details or '' }}</td>
-                    <td class="text-muted small">{{ log.created_at.strftime('%d %b %Y %H:%M:%S') }}</td>
+                    <td class="text-nowrap">{{ log.created_at|ist('%d %b %Y, %H:%M:%S') }}</td>
+                    <td>{{ log.action|replace('_', ' ')|capitalize }}</td>
+                    <td>{{ log.user_id or '—' }}</td>
+                    <td class="text-nowrap">{{ log.entity_type or '—' }} {{ log.entity_id or '' }}</td>
+                    <td class="muted">{% for key, value in (log.details or {}).items() %}{% if key != 'message' %}{{ key|replace('_', ' ')|capitalize }}: {% endif %}{{ value if value is not none else 'not set' }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+                    <td class="muted">{{ log.ip_address or '—' }}</td>
                 </tr>
+                {% else %}
+                <tr><td colspan="6" class="muted">Nothing has happened yet</td></tr>
                 {% endfor %}
                 </tbody>
             </table>

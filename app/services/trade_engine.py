@@ -4,20 +4,42 @@ Components: TradeExecutor, RiskManager, OrderManager, MarketDataHandler
 """
 from app import db
 from app.models import (
-    Order, Trade, Recommendation, BrokerAccount, Notification,
-    OrderStatus, OrderType, TradeStatus, RecommendationStatus,
-    NotificationChannel
+    Order, Trade, Recommendation, BrokerAccount, Notification, AuditLog,
+    OrderStatus, OrderType, TradeStatus, ACTIVE_TRADE_STATUSES,
+    NotificationChannel, NotificationStatus
 )
 from app.brokers.factory import get_broker
-from app.brokers.base import OrderRequest
+from app.brokers.base import OrderRequest, OrderResponse
 from app.notifications.telegram import send_telegram_message
-from datetime import datetime, timedelta
+from sqlalchemy.exc import IntegrityError
+from datetime import datetime, time as clock, timedelta, timezone
 from decimal import Decimal
 import uuid
 import time
 import logging
 
 logger = logging.getLogger(__name__)
+
+IST = timezone(timedelta(hours=5, minutes=30))
+MARKET_OPEN, MARKET_CLOSE = clock(9, 15), clock(15, 30)
+DAY_ORDERS_EXPIRED = clock(15, 45)  # allows for fills reported just after the close
+
+# Orders that may still execute. PENDING without a broker ID means the outcome is unconfirmed.
+LIVE_ORDER_STATUSES = (OrderStatus.PENDING, OrderStatus.PLACED)
+
+
+def ist_now() -> datetime:
+    return datetime.now(IST)
+
+
+def market_is_open() -> bool:
+    now = ist_now()
+    return now.weekday() < 5 and MARKET_OPEN <= now.time() < MARKET_CLOSE
+
+
+def created_today(row) -> bool:
+    created = row.created_at.replace(tzinfo=timezone.utc).astimezone(IST)
+    return created.date() == ist_now().date()
 
 
 class MarketDataHandler:
@@ -43,11 +65,18 @@ class MarketDataHandler:
 class RiskManager:
     """Validates trades against risk rules before execution."""
 
-    MAX_POSITION_PCT = 0.20   # max 20% of portfolio in one stock
     MIN_FUNDS_BUFFER = 5000   # keep at least ₹5000 free
 
     def __init__(self, broker):
         self.broker = broker
+
+    @staticmethod
+    def position_size(user, price: float) -> int:
+        """Whole shares to buy: 1 by default, else what fits the user's per-trade limit."""
+        limit = user.max_trade_amount
+        if limit is None:
+            return 1
+        return int(limit // Decimal(str(price)))
 
     def can_place_order(self, symbol: str, quantity: int, price: float) -> tuple[bool, str]:
         """Returns (can_place, reason)."""
@@ -97,31 +126,40 @@ class OrderManager:
         return f"{user_id}_{symbol}_{order_type}_{date_str}_{uuid.uuid4().hex[:8]}"
 
     def place_with_retry(self, order_request: OrderRequest, db_order: Order) -> Order:
-        """Place order with exponential backoff retry."""
+        """Place an order, retrying with backoff only if the broker refused it.
+
+        If the outcome is unknown the order stays PENDING: retrying could place it twice.
+        """
         for attempt in range(self.MAX_RETRIES):
             try:
                 response = self.broker.place_order(order_request)
-                if response.success:
-                    db_order.broker_order_id = response.broker_order_id
-                    db_order.status = OrderStatus.PLACED
-                    db_order.placed_at = datetime.utcnow()
-                    db.session.commit()
-                    logger.info(f"Order placed: {db_order.id} -> broker:{response.broker_order_id}")
-                    return db_order
-                else:
-                    db_order.retry_count += 1
-                    db_order.error_message = response.message
-                    db.session.commit()
-                    logger.warning(f"Order attempt {attempt+1} failed: {response.message}")
-                    if attempt < self.MAX_RETRIES - 1:
-                        time.sleep(self.RETRY_DELAY * (2 ** attempt))
             except Exception as e:
-                logger.exception(f"Order attempt {attempt+1} exception: {e}")
-                db_order.retry_count += 1
-                db_order.error_message = str(e)
+                logger.exception(f"Order {db_order.id}: outcome unknown: {e}")
+                response = OrderResponse(False, None, 'ERROR', str(e))
+
+            if response.success:
+                db_order.broker_order_id = response.broker_order_id
+                db_order.status = OrderStatus.PLACED
+                db_order.placed_at = datetime.utcnow()
                 db.session.commit()
-                if attempt < self.MAX_RETRIES - 1:
-                    time.sleep(self.RETRY_DELAY * (2 ** attempt))
+                logger.info(f"Order placed: {db_order.id} -> broker:{response.broker_order_id}")
+                return db_order
+
+            db_order.retry_count += 1
+            db_order.error_message = response.message
+            if response.status != 'FAILED':
+                db.session.add(AuditLog(
+                    user_id=db_order.user_id, action='ORDER_UNCONFIRMED', entity_type='Order',
+                    entity_id=db_order.id,
+                    details={'message': f'Check the broker account for this order: {response.message}'}))
+                db.session.commit()
+                logger.error(f"Order {db_order.id} unconfirmed, not retrying: {response.message}")
+                return db_order
+
+            db.session.commit()
+            logger.warning(f"Order attempt {attempt+1} refused: {response.message}")
+            if attempt < self.MAX_RETRIES - 1:
+                time.sleep(self.RETRY_DELAY * (2 ** attempt))
 
         db_order.status = OrderStatus.FAILED
         db.session.commit()
@@ -133,6 +171,10 @@ class TradeExecutor:
     Main trading engine. Coordinates all components.
     Event-driven, idempotent execution.
     """
+
+    STATUS_CHECKS = 3         # how often to ask whether a new or cancelled order has settled
+    STATUS_CHECK_DELAY = 1    # seconds
+    MAX_SL_FAILURES = 3       # refused stop-losses per trade per day before giving up
 
     def __init__(self, broker_account: BrokerAccount):
         self.broker_account = broker_account
@@ -154,7 +196,8 @@ class TradeExecutor:
             recommendation_id=recommendation.id,
             order_type=OrderType.BUY
         ).filter(
-            Order.status.in_([OrderStatus.PLACED, OrderStatus.COMPLETE, OrderStatus.PENDING])
+            Order.status.in_([OrderStatus.PLACED, OrderStatus.PARTIAL, OrderStatus.COMPLETE,
+                              OrderStatus.PENDING])
         ).first()
 
         if existing:
@@ -163,11 +206,20 @@ class TradeExecutor:
 
         # Get current LTP for market order validation
         ltp = self.market_data.get_ltp(recommendation.symbol, recommendation.exchange)
-        price = float(recommendation.entry_price)
+        # The order is a market order, so size and check it at the live price when there is one
+        price = ltp or float(recommendation.entry_price)
+
+        quantity = self.risk_manager.position_size(user, price)
+        if quantity < 1:
+            reason = (f"{recommendation.symbol} at ₹{price:.2f} is above the per-trade limit "
+                      f"of ₹{user.max_trade_amount:.2f}")
+            logger.warning(f"Skipped for user {user.id}: {reason}")
+            self._log_audit(user.id, 'RISK_REJECTED', reason)
+            return None
 
         # Risk check
         can_place, reason = self.risk_manager.can_place_order(
-            recommendation.symbol, recommendation.quantity_suggested or 1, price
+            recommendation.symbol, quantity, price
         )
         if not can_place:
             logger.warning(f"Risk check failed for user {user.id}: {reason}")
@@ -182,7 +234,7 @@ class TradeExecutor:
             symbol=recommendation.symbol,
             exchange=recommendation.exchange,
             order_type=OrderType.BUY,
-            quantity=recommendation.quantity_suggested or 1,
+            quantity=quantity,
             price=None,  # Market order
             status=OrderStatus.PENDING,
             idempotency_key=self.order_manager.create_idempotency_key(
@@ -223,16 +275,153 @@ class TradeExecutor:
             db.session.add(trade)
             db.session.commit()
 
-            # Place initial stop loss
-            self._place_stoploss(trade, db_order)
+            # Protect the shares once the buy has filled. If that can't be confirmed yet, the
+            # trailing stop job does it on its next run.
+            try:
+                self._wait_until_settled(db_order)
+                if self.sync_trade(trade):
+                    self._place_stoploss(trade)
+            except Exception as e:
+                db.session.rollback()
+                logger.exception(f"Stop-loss not placed yet for trade {trade.id}: {e}")
 
-            # Send notification
-            self._notify_trade_executed(user, trade, db_order)
+            if trade.status in ACTIVE_TRADE_STATUSES:
+                self._notify_trade_executed(user, trade)
 
         return db_order
 
-    def _place_stoploss(self, trade: Trade, buy_order: Order) -> Order:
-        """Place initial stop-loss order after buy execution."""
+    # -- Order and trade state -------------------------------------------------
+
+    def _sync_order(self, order: Order) -> bool:
+        """Copy an order's state from the broker. Returns True once it can no longer execute."""
+        if order.status not in LIVE_ORDER_STATUSES:
+            return True
+        if not order.broker_order_id:
+            return False
+        state = self.broker.get_order_status(order.broker_order_id)
+        if state is None:
+            return False
+
+        status = state.status
+        if status == 'OPEN' and ist_now().time() >= DAY_ORDERS_EXPIRED:
+            status = 'CANCELLED'  # all our orders are valid for the day only
+
+        order.executed_quantity = state.filled_quantity
+        if state.average_price:
+            order.executed_price = state.average_price
+        if status == 'COMPLETE':
+            order.executed_quantity = state.filled_quantity or order.quantity
+            order.status = OrderStatus.COMPLETE
+        elif status in ('CANCELLED', 'REJECTED'):
+            order.status = OrderStatus.PARTIAL if state.filled_quantity else OrderStatus[status]
+            order.error_message = state.message or order.error_message
+        if order.executed_quantity and not order.executed_at:
+            order.executed_at = datetime.utcnow()
+        db.session.commit()
+        return order.status not in LIVE_ORDER_STATUSES
+
+    def _wait_until_settled(self, order: Order) -> bool:
+        for attempt in range(self.STATUS_CHECKS):
+            if attempt:
+                time.sleep(self.STATUS_CHECK_DELAY)
+            if self._sync_order(order):
+                return True
+        return False
+
+    def _exit_orders(self, trade: Trade) -> list:
+        """The trade's stop-loss orders, oldest first."""
+        return Order.query.filter(
+            Order.user_id == trade.user_id,
+            Order.recommendation_id == trade.recommendation_id,
+            Order.symbol == trade.symbol,
+            Order.is_stoploss.is_(True),
+            Order.id > trade.buy_order_id
+        ).order_by(Order.id).all()
+
+    def _still_holds(self, trade: Trade, quantity: int) -> bool:
+        def base(symbol):
+            return symbol.upper().removesuffix('-EQ')
+        held = sum(h.quantity for h in self.broker.get_holdings() if base(h.symbol) == base(trade.symbol))
+        return held >= quantity
+
+    def sync_trade(self, trade: Trade) -> bool:
+        """
+        Bring a trade up to date with the broker, closing it if its shares were sold.
+        Returns True only if the trade is known to still hold shares. Raises if the broker
+        can't be reached.
+        """
+        if trade.status not in ACTIVE_TRADE_STATUSES:
+            return False
+
+        buy = db.session.get(Order, trade.buy_order_id)
+        if not self._sync_order(buy):
+            if created_today(buy):
+                return False
+            # Too old for the broker's order book: fall back to what the account holds
+            if not self._still_holds(trade, trade.quantity):
+                self._flag(trade, 'TRADE_NEEDS_REVIEW', 'could not confirm that the buy order was filled')
+                return False
+            buy.status = OrderStatus.COMPLETE
+            buy.executed_quantity = trade.quantity
+            buy.executed_price = trade.buy_price
+
+        if not buy.executed_quantity:
+            trade.status = TradeStatus.CLOSED
+            trade.closed_at = datetime.utcnow()
+            db.session.commit()
+            self._flag(trade, 'BUY_NOT_FILLED', f'the buy order was not filled. {buy.error_message or ""}'.strip())
+            return False
+        trade.quantity = buy.executed_quantity
+        trade.buy_price = buy.executed_price or trade.buy_price
+
+        exits = self._exit_orders(trade)
+        unknown = [o for o in exits if not self._sync_order(o) and not created_today(o)]
+        sold = sum(o.executed_quantity or 0 for o in exits)
+        if unknown and sold < trade.quantity:
+            if not self._still_holds(trade, trade.quantity - sold):
+                self._flag(trade, 'TRADE_NEEDS_REVIEW',
+                           'could not confirm whether an earlier stop-loss sold the shares')
+                return False
+            for order in unknown:
+                order.status = OrderStatus.CANCELLED
+
+        if sold:
+            fills = [o for o in exits if o.executed_quantity]
+            value = sum(o.executed_quantity * (o.executed_price or o.price) for o in fills)
+            trade.sell_price = round(value / sold, 2)
+            trade.sell_order_id = fills[-1].id
+            trade.pnl = value - sold * trade.buy_price
+            trade.pnl_pct = (value / sold - trade.buy_price) / trade.buy_price * 100
+            trade.status = TradeStatus.CLOSED if sold >= trade.quantity else TradeStatus.PARTIALLY_CLOSED
+        if trade.status == TradeStatus.CLOSED:
+            trade.closed_at = datetime.utcnow()
+            db.session.commit()
+            logger.info(f"Trade {trade.id} closed at {trade.sell_price}")
+            self._notify(trade.user,
+                         f"🔔 *Trade Closed*\nStock: `{trade.symbol}`\nQuantity: {trade.quantity}\n"
+                         f"Sell price: ₹{trade.sell_price}\nP&L: ₹{trade.pnl:.2f} ({trade.pnl_pct:.2f}%)")
+            return False
+        db.session.commit()
+        return True
+
+    # -- Stop-loss -------------------------------------------------------------
+
+    def _place_stoploss(self, trade: Trade) -> Order:
+        """Place a stop-loss for the unsold shares, unless one is already live."""
+        db.session.commit()  # start a new transaction, to see orders other workers just placed
+        exits = self._exit_orders(trade)
+        if any(o.status in LIVE_ORDER_STATUSES for o in exits):
+            return None
+        failures = [o for o in exits if created_today(o)
+                    and o.status in (OrderStatus.FAILED, OrderStatus.REJECTED)]
+        if len(failures) >= self.MAX_SL_FAILURES:
+            self._flag(trade, 'STOPLOSS_FAILED',
+                       f'NO STOP-LOSS is active. The broker refused it: {failures[-1].error_message}')
+            return None
+        quantity = trade.quantity - sum(o.executed_quantity or 0 for o in exits)
+        if quantity < 1:
+            return None
+
         tsl_price = float(trade.current_tsl)
         limit_price = round(tsl_price * 0.99, 2)  # 1% buffer below trigger
 
@@ -243,24 +432,29 @@ class TradeExecutor:
             symbol=trade.symbol,
             exchange=trade.exchange,
             order_type=OrderType.SELL,
-            quantity=trade.quantity,
+            quantity=quantity,
             price=limit_price,
             trigger_price=tsl_price,
             status=OrderStatus.PENDING,
             is_stoploss=True,
             is_trailing=True,
-            idempotency_key=self.order_manager.create_idempotency_key(
-                trade.user_id, trade.symbol, 'STOPLOSS'
-            )
+            # Unique in the DB: if two workers get here together, only one can place the order
+            idempotency_key=f"sl_{trade.id}_{len(exits)}"
         )
+        trade_id = trade.id
         db.session.add(sl_order)
-        db.session.commit()
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            logger.info(f"Stop-loss for trade {trade_id} is already being placed by another worker")
+            return None
 
         order_request = OrderRequest(
             symbol=trade.symbol,
             exchange=trade.exchange,
             order_type='SELL',
-            quantity=trade.quantity,
+            quantity=quantity,
             price=limit_price,
             trigger_price=tsl_price,
             product_type='DELIVERY',
@@ -268,68 +462,70 @@ class TradeExecutor:
         )
 
         sl_order = self.order_manager.place_with_retry(order_request, sl_order)
-        logger.info(f"Stop-loss placed for trade {trade.id}: trigger={tsl_price}")
+        logger.info(f"Stop-loss for trade {trade.id}: trigger={tsl_price}, status={sl_order.status.value}")
         return sl_order
+
+    def _cancel_stoploss(self, order: Order) -> bool:
+        """Cancel a stop-loss. Returns True only when the broker confirms it can't execute."""
+        if not order.broker_order_id:
+            return False
+        response = self.broker.cancel_order(order.broker_order_id, order_variety='STOPLOSS')
+        if not response.success:
+            logger.warning(f"Could not cancel stop-loss {order.id}: {response.message}")
+            return False
+        return self._wait_until_settled(order)
 
     def update_trailing_stoploss(self, trade: Trade) -> bool:
         """
-        Update trailing stop loss if price has moved up.
-        Called by scheduler every 5 minutes.
+        Close the trade if its shares were sold. Otherwise keep a stop-loss in place and raise it
+        if the price has moved up. Called by scheduler every 5 minutes.
         """
+        trade_id = trade.id
         try:
-            current_price = self.market_data.get_ltp(trade.symbol, trade.exchange)
-            if not current_price:
+            if not self.sync_trade(trade) or not market_is_open():
                 return False
 
-            # Update highest price seen
-            if current_price > float(trade.highest_price_seen or 0):
+            current_price = self.market_data.get_ltp(trade.symbol, trade.exchange)
+            if current_price and current_price > float(trade.highest_price_seen or 0):
                 trade.highest_price_seen = current_price
+                db.session.commit()
 
-            should_update, new_tsl = self.risk_manager.should_update_tsl(trade, float(trade.highest_price_seen))
+            should_update, new_tsl = self.risk_manager.should_update_tsl(
+                trade, float(trade.highest_price_seen or 0))
+            # A sell trigger has to be below the market price
+            should_update = should_update and bool(current_price) and new_tsl < current_price
+
+            live = [o for o in self._exit_orders(trade) if o.status in LIVE_ORDER_STATUSES]
+            if live:
+                if not should_update:
+                    return False
+                # Never place a new stop-loss until the old one is confirmed dead, and re-check
+                # for shares it sold in the meantime
+                if not all([self._cancel_stoploss(o) for o in live]) or not self.sync_trade(trade):
+                    return False
 
             if should_update:
-                # Cancel old stop loss order
-                old_sl = Order.query.filter_by(
-                    user_id=trade.user_id,
-                    recommendation_id=trade.recommendation_id,
-                    is_stoploss=True,
-                    status=OrderStatus.PLACED
-                ).first()
-
-                if old_sl and old_sl.broker_order_id:
-                    self.broker.cancel_order(old_sl.broker_order_id)
-                    old_sl.status = OrderStatus.CANCELLED
-                    db.session.commit()
-
-                # Update trade TSL
                 trade.current_tsl = new_tsl
                 trade.last_tsl_update = datetime.utcnow()
                 db.session.commit()
+            elif current_price and current_price <= float(trade.current_tsl):
+                self._flag(trade, 'STOPLOSS_BREACHED',
+                           f'price ₹{current_price} is already at or below the stop-loss '
+                           f'₹{trade.current_tsl}, and NO STOP-LOSS is active. Please sell manually.')
+                return False
 
-                # Place new stop loss
-                self._place_stoploss(trade, None)
-
-                logger.info(f"TSL updated for trade {trade.id}: {new_tsl}")
-                return True
-
-            return False
+            self._place_stoploss(trade)
+            return should_update
 
         except Exception as e:
-            logger.exception(f"TSL update error for trade {trade.id}: {e}")
+            db.session.rollback()
+            logger.exception(f"TSL update error for trade {trade_id}: {e}")
             return False
 
-    def _notify_trade_executed(self, user, trade: Trade, order: Order):
-        """Send trade execution notification to user."""
-        try:
-            msg = (
-                f"✅ *Trade Executed*\n"
-                f"Stock: `{trade.symbol}`\n"
-                f"Quantity: {trade.quantity}\n"
-                f"Price: ₹{trade.buy_price}\n"
-                f"TSL: ₹{trade.current_tsl}\n"
-                f"Time: {datetime.now().strftime('%d-%m-%Y %H:%M')}"
-            )
+    # -- Notifications and audit -----------------------------------------------
 
+    def _notify(self, user, msg: str):
+        try:
             notif = Notification(
                 user_id=user.id,
                 channel=NotificationChannel.TELEGRAM,
@@ -340,16 +536,42 @@ class TradeExecutor:
             db.session.commit()
 
             if user.telegram_chat_id and user.notify_telegram:
-                send_telegram_message(user.telegram_chat_id, msg)
-                notif.status = 'sent'
-                notif.sent_at = datetime.utcnow()
+                if send_telegram_message(user.telegram_chat_id, msg):
+                    notif.status = NotificationStatus.SENT
+                    notif.sent_at = datetime.utcnow()
+                else:
+                    notif.status = NotificationStatus.FAILED
                 db.session.commit()
 
         except Exception as e:
-            logger.exception(f"Notification error for user {user.id}: {e}")
+            db.session.rollback()
+            logger.exception(f"Notification error: {e}")
+
+    def _notify_trade_executed(self, user, trade: Trade):
+        """Send trade execution notification to user."""
+        self._notify(user, (
+            f"✅ *Trade Executed*\n"
+            f"Stock: `{trade.symbol}`\n"
+            f"Quantity: {trade.quantity}\n"
+            f"Price: ₹{trade.buy_price}\n"
+            f"TSL: ₹{trade.current_tsl}\n"
+            f"Time: {ist_now().strftime('%d-%m-%Y %H:%M')}"
+        ))
+
+    def _flag(self, trade: Trade, action: str, message: str):
+        """Record a problem that needs a person, and tell the user. At most once a day per trade."""
+        logger.warning(f"Trade {trade.id} {action}: {message}")
+        last = AuditLog.query.filter_by(
+            action=action, entity_type='Trade', entity_id=trade.id
+        ).order_by(AuditLog.id.desc()).first()
+        if last and created_today(last):
+            return
+        db.session.add(AuditLog(user_id=trade.user_id, action=action, entity_type='Trade',
+                                entity_id=trade.id, details={'message': message}))
+        db.session.commit()
+        self._notify(trade.user, f"⚠️ Trade {trade.symbol}: {message}")
 
     def _log_audit(self, user_id: int, action: str, details: str):
-        from app.models import AuditLog
         log = AuditLog(user_id=user_id, action=action, details={'message': details})
         db.session.add(log)
         db.session.commit()

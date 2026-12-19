@@ -17,3 +17,7 @@ migrations/versions/*.py
 docker/nginx/ssl/
 celerybeat-schedule
 celerybeat.pid
+
+# Exported chat transcripts can contain tokens and passwords
+20*-*-*-*.txt
+.claude/settings.local.json
