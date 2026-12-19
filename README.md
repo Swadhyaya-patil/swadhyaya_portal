@@ -79,8 +79,8 @@ m-swadhyaya/
 ### 1. Clone and set up
 
 ```bash
-git clone https://github.com/Swadhyaya-patil/m-swadhyaya.git
-cd m-swadhyaya
+git clone https://github.com/Swadhyaya-patil/swadhyaya_portal.git
+cd swadhyaya_portal
 python -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
@@ -171,24 +171,24 @@ openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
 ### 3. Build and launch
 
 ```bash
-docker-compose up -d --build
+docker compose up -d --build
 
 # Watch logs:
-docker-compose logs -f web
+docker compose logs -f web
 
 # Initialize database (first time only):
-docker-compose exec web python manage.py init_db
-docker-compose exec web python manage.py create_admin
+docker compose exec web python manage.py init_db
+docker compose exec web python manage.py create_admin
 ```
 
 ### 4. Service management
 
 ```bash
-docker-compose ps             # Status
-docker-compose restart web    # Restart web
-docker-compose logs worker    # Celery worker logs
-docker-compose down           # Stop all
-docker-compose down -v        # Stop + delete volumes
+docker compose ps             # Status
+docker compose restart web    # Restart web
+docker compose logs worker    # Celery worker logs
+docker compose down           # Stop all
+docker compose down -v        # Stop + delete volumes
 ```
 
 ---
@@ -198,9 +198,9 @@ docker-compose down -v        # Stop + delete volumes
 New columns must exist before the new code starts, so run `upgrade_db` before `up`. It is safe to re-run.
 
 ```bash
-docker-compose build
-docker-compose run --rm web python manage.py upgrade_db
-docker-compose up -d
+docker compose build
+docker compose run --rm web python manage.py upgrade_db
+docker compose up -d
 ```
 
 ---
@@ -208,7 +208,7 @@ docker-compose up -d
 ## Sending Recommendations from Another Machine
 
 1. Run `python manage.py generate_api_key`. Put the hash in the server's `.env` as
-   `RECOMMENDATION_API_KEY_HASH`, then run `docker-compose up -d`. Keep the key on the sending machine.
+   `RECOMMENDATION_API_KEY_HASH`, then run `docker compose up -d`. Keep the key on the sending machine.
 2. Send recommendations over HTTPS:
 
 ```python

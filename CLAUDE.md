@@ -22,8 +22,8 @@ flask --app wsgi run --debug         # dev server on :5000
 celery -A celery_app.celery worker --loglevel=info
 celery -A celery_app.celery beat --loglevel=info
 
-docker-compose up -d --build         # db, redis, web (host port 5002), worker, beat
-docker-compose exec web python manage.py init_db
+docker compose up -d --build         # db, redis, web (host port 5002), worker, beat
+docker compose exec web python manage.py init_db
 ```
 
 There is no linter config or CI. `TestingConfig` (`config/settings.py`) uses in-memory SQLite with CSRF off, so tests can call `create_app('testing')`. Rate-limit storage still points at Redis in that config, so tests set `REDIS_URL=memory://` before importing the app.
