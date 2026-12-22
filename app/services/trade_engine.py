@@ -13,7 +13,7 @@ from app.brokers.base import OrderRequest, OrderResponse
 from app.notifications.telegram import send_telegram_message
 from sqlalchemy.exc import IntegrityError
 from datetime import datetime, time as clock, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_FLOOR
 import os
 import uuid
 import time
@@ -27,6 +27,15 @@ DAY_ORDERS_EXPIRED = clock(15, 45)  # allows for fills reported just after the c
 
 # Orders that may still execute. PENDING without a broker ID means the outcome is unconfirmed.
 LIVE_ORDER_STATUSES = (OrderStatus.PENDING, OrderStatus.PLACED)
+
+
+DEFAULT_TICK = 0.05
+
+
+def floor_to_tick(price: float, tick: float) -> float:
+    """Round a price down to a multiple of the tick (Decimal, so 219.7 stays 219.7)."""
+    step = Decimal(str(tick))
+    return float((Decimal(str(price)) / step).to_integral_value(rounding=ROUND_FLOOR) * step)
 
 
 def ist_now() -> datetime:
@@ -107,9 +116,19 @@ class RiskManager:
             logger.exception(f"RiskManager error: {e}")
             return False, f"Risk check failed: {str(e)}"
 
-    def calculate_tsl_price(self, current_price: float, tsl_pct: float) -> float:
-        """Calculate trailing stop loss price."""
-        return round(current_price * (1 - tsl_pct / 100), 2)
+    def tick_size(self, symbol: str, exchange: str) -> float:
+        """The stock's price step; falls back to ₹0.05 if the broker can't say."""
+        try:
+            tick = float(self.broker.tick_size(symbol, exchange))
+            if tick > 0:
+                return tick
+        except Exception as e:
+            logger.warning(f"Tick size unknown for {exchange}:{symbol} ({e}); using {DEFAULT_TICK}")
+        return DEFAULT_TICK
+
+    def calculate_tsl_price(self, current_price: float, tsl_pct: float, tick: float = DEFAULT_TICK) -> float:
+        """Trailing stop-loss price, rounded down to the tick."""
+        return floor_to_tick(current_price * (1 - tsl_pct / 100), tick)
 
     def should_update_tsl(self, trade: Trade, current_price: float) -> tuple[bool, float]:
         """
@@ -119,7 +138,8 @@ class RiskManager:
         if not trade.current_tsl or not trade.tsl_percentage:
             return False, 0.0
 
-        new_tsl = self.calculate_tsl_price(current_price, float(trade.tsl_percentage))
+        tick = self.tick_size(trade.symbol, trade.exchange)
+        new_tsl = self.calculate_tsl_price(current_price, float(trade.tsl_percentage), tick)
         if new_tsl > float(trade.current_tsl):
             return True, new_tsl
         return False, float(trade.current_tsl)
@@ -436,8 +456,12 @@ class TradeExecutor:
         if quantity < 1:
             return None
 
-        tsl_price = float(trade.current_tsl)
-        limit_price = round(tsl_price * 0.99, 2)  # 1% buffer below trigger
+        # The exchange refuses prices that aren't a multiple of the stock's tick
+        tick = self.risk_manager.tick_size(trade.symbol, trade.exchange)
+        tsl_price = floor_to_tick(float(trade.current_tsl), tick)
+        limit_price = floor_to_tick(tsl_price * 0.99, tick)  # 1% buffer below trigger
+        if limit_price >= tsl_price:  # very low prices: keep the limit a tick below
+            limit_price = round(tsl_price - tick, 2)
 
         sl_order = Order(
             user_id=trade.user_id,

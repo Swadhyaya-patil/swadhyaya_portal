@@ -25,6 +25,11 @@ def make_celery(app):
 
     # Beat schedule
     celery.conf.beat_schedule = {
+        # Load AngelOne's instrument list (symbol tokens, tick sizes) before the open
+        'refresh-instruments': {
+            'task': 'tasks.celery_tasks.refresh_instruments',
+            'schedule': crontab(hour=8, minute=30, day_of_week='1-5'),
+        },
         # Execute recommended trades at 9:15 AM IST on weekdays
         'execute-trades-morning': {
             'task': 'tasks.celery_tasks.execute_morning_trades',
@@ -58,6 +63,17 @@ def make_celery(app):
 
 # These are registered after celery is created in main app
 def register_tasks(celery):
+
+    @celery.task(name='tasks.celery_tasks.refresh_instruments', bind=True, max_retries=5)
+    def refresh_instruments(self):
+        """Download today's AngelOne scrip master so 09:15 orders don't wait for it or fail on it."""
+        from app.brokers import instruments
+        try:
+            instrument = instruments.lookup('SBIN', 'NSE')
+            logger.info(f"Instruments ready for today (SBIN -> {instrument})")
+        except Exception as e:
+            logger.exception(f"Instrument refresh failed: {e}")
+            raise self.retry(exc=e, countdown=300)
 
     @celery.task(name='tasks.celery_tasks.execute_morning_trades', bind=True, max_retries=3)
     def execute_morning_trades(self):
@@ -202,5 +218,5 @@ def register_tasks(celery):
 
         logger.info(f"Reconciled {len(open_trades)} trades, {still_open} confirmed still open")
 
-    return (execute_morning_trades, update_all_trailing_stops,
+    return (refresh_instruments, execute_morning_trades, update_all_trailing_stops,
             run_portfolio_analysis, reconcile_trades)

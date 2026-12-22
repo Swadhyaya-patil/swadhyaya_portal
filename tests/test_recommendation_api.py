@@ -136,6 +136,7 @@ class PositionSizeTest(Base):
         db.session.commit()
         broker = MagicMock()
         broker.get_ltp.return_value = ltp
+        broker.tick_size.return_value = 0.05
         broker.get_funds.return_value = {'available_cash': 1_000_000}
         broker.place_order.return_value = OrderResponse(True, 'B1', 'PLACED', 'ok')
         broker.get_order_status.return_value = OrderState('COMPLETE', 6 if capital else 1, ltp)

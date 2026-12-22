@@ -5,6 +5,8 @@ Uses SmartAPI (Angel Broking API)
 from app.brokers.base import (
     BrokerInterface, OrderRequest, OrderResponse, OrderState, Position, Holding
 )
+from app.brokers import instruments
+from app.brokers.instruments import Instrument
 from typing import Optional, List, Dict
 import logging
 import pyotp
@@ -63,6 +65,12 @@ class AngelOneBroker(BrokerInterface):
     def place_order(self, order: OrderRequest) -> OrderResponse:
         """Place an order via AngelOne SmartAPI."""
         self._ensure_authenticated()
+        # Resolved before sending anything, so a failure here is a definite non-placement
+        try:
+            instrument = self._instrument(order.symbol, order.exchange)
+        except Exception as e:
+            logger.error(f"AngelOne place_order not sent: {e}")
+            return OrderResponse(False, None, 'FAILED', str(e))
         try:
             # Map product types
             product_map = {
@@ -83,8 +91,8 @@ class AngelOneBroker(BrokerInterface):
 
             order_params = {
                 'variety': variety_map.get(order.order_variety, 'NORMAL'),
-                'tradingsymbol': order.symbol,
-                'symboltoken': self._get_token(order.symbol, order.exchange),
+                'tradingsymbol': instrument.tradingsymbol,
+                'symboltoken': instrument.token,
                 'transactiontype': order.order_type,
                 'exchange': order.exchange,
                 'ordertype': order_type,
@@ -249,8 +257,8 @@ class AngelOneBroker(BrokerInterface):
     def get_ltp(self, symbol: str, exchange: str) -> Optional[float]:
         self._ensure_authenticated()
         try:
-            token = self._get_token(symbol, exchange)
-            data = self.smart_api.ltpData(exchange, symbol, token)
+            instrument = self._instrument(symbol, exchange)
+            data = self.smart_api.ltpData(exchange, instrument.tradingsymbol, instrument.token)
             if data.get('status') and data.get('data'):
                 return float(data['data'].get('ltp', 0))
             return None
@@ -274,19 +282,14 @@ class AngelOneBroker(BrokerInterface):
             logger.exception(f"AngelOne get_funds error: {e}")
             return {}
 
-    def _get_token(self, symbol: str, exchange: str) -> str:
-        """
-        Get instrument token for a symbol.
-        In production, maintain a local cache of symbol->token mappings
-        downloaded from AngelOne's instrument list.
-        """
-        # Placeholder - in production load from instruments file
-        # Download from: https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json
-        token_cache = {
-            'RELIANCE': '2885',
-            'INFY': '1594',
-            'TCS': '11536',
-            'HDFCBANK': '1333',
-            'SBIN': '3045',
-        }
-        return token_cache.get(symbol, '0')
+    def tick_size(self, symbol: str, exchange: str) -> float:
+        """The stock's price step from AngelOne's scrip master (e.g. 0.01, 0.10, 5.00)."""
+        return self._instrument(symbol, exchange).tick_size
+
+    @staticmethod
+    def _instrument(symbol: str, exchange: str) -> Instrument:
+        """AngelOne's trading symbol and token, e.g. CROMPTON -> CROMPTON-EQ / 17094."""
+        instrument = instruments.lookup(symbol, exchange)
+        if instrument is None:
+            raise ValueError(f"{symbol} is not an equity listed on {exchange} in AngelOne's scrip master")
+        return instrument

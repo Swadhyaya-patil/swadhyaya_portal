@@ -126,3 +126,7 @@ class BrokerInterface(ABC):
     def get_funds(self) -> Dict[str, float]:
         """Get available funds/margins."""
         pass
+
+    def tick_size(self, symbol: str, exchange: str) -> float:
+        """Smallest price step the exchange accepts for this stock, in rupees."""
+        return 0.05

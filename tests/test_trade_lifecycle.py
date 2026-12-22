@@ -11,6 +11,7 @@ os.environ['REDIS_URL'] = 'memory://'
 from app import create_app, db
 from app.brokers.angelone import AngelOneBroker
 from app.brokers.base import Holding, OrderRequest, OrderResponse, OrderState
+from app.brokers.instruments import Instrument
 from app.models import (
     AuditLog, BrokerAccount, BrokerName, Notification, NotificationStatus, Order, OrderStatus,
     Recommendation, Trade, TradeStatus, User, UserRole
@@ -22,6 +23,7 @@ from app.services.trade_engine import IST, TradeExecutor
 class FakeBroker:
     def __init__(self):
         self.book, self.requests, self.ltp, self.holdings = {}, {}, 100.0, 0
+        self.tick = 0.05
         self.buy_state = 'COMPLETE'
         self.next_response = None
         self.cancel_works = True
@@ -51,6 +53,9 @@ class FakeBroker:
 
     def get_ltp(self, symbol, exchange):
         return self.ltp
+
+    def tick_size(self, symbol, exchange):
+        return self.tick
 
     def get_funds(self):
         return {'available_cash': 1_000_000}
@@ -127,6 +132,24 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(len(self.broker.sells()), 1)
         self.executor().execute_recommendation(self.rec, self.user)
         self.assertEqual(len(self.broker.requests), 2)  # not bought again either
+
+    def test_stoploss_prices_are_whole_ticks(self):
+        self.broker.tick = 1.0
+        self.rec.stop_loss = 91.37
+        db.session.commit()
+        self.buy()
+        sl = self.broker.requests[self.broker.sells()[0]]
+        self.assertEqual((sl.trigger_price, sl.price), (91.0, 90.0))  # 91.37 -> 91; 90.09 -> 90
+
+    def test_trailing_stop_moves_in_whole_ticks(self):
+        self.broker.tick = 5.0
+        trade = self.buy()
+        self.assertTrue(self.tick(trade, 120))      # 120 * 0.95 = 114 -> 110
+        self.assertEqual(float(trade.current_tsl), 110)
+        self.assertFalse(self.tick(trade, 121))     # 114.95 -> still 110: no new order
+        self.assertEqual(len(self.broker.sells()), 2)
+        sl = self.broker.requests[self.broker.live_sells()[0]]
+        self.assertEqual((sl.trigger_price, sl.price), (110.0, 105.0))
 
     def test_trailing_stop_replaces_order(self):
         trade = self.buy()
@@ -259,7 +282,7 @@ class LifecycleTest(unittest.TestCase):
                                      client_id='x', is_active=True, is_verified=True))
         db.session.commit()
         trade = self.buy()
-        _, trailing, _, reconcile = register_tasks(Celery(set_as_current=False))
+        _, _, trailing, _, reconcile = register_tasks(Celery(set_as_current=False))
         trailing.run()
         self.assertEqual(trade.status, TradeStatus.OPEN)
         self.broker.book[self.broker.live_sells()[0]] = OrderState('COMPLETE', 10, 90)
@@ -276,6 +299,10 @@ class AngelOneTest(unittest.TestCase):
         self.broker._authenticated = True
         self.broker.smart_api = SmartConnect.__new__(SmartConnect)
         self.calls = []
+        known = {('INFY', 'NSE'): Instrument('INFY-EQ', '1594', 0.1)}
+        lookup = patch('app.brokers.instruments.lookup', lambda s, e: known.get((s, e)))
+        lookup.start()
+        self.addCleanup(lookup.stop)
 
     def reply(self, data):
         from SmartApi import SmartConnect
@@ -295,11 +322,27 @@ class AngelOneTest(unittest.TestCase):
             r = self.place(order_variety='STOPLOSS')
         self.assertEqual((r.success, r.broker_order_id), (True, '123'))
         self.assertEqual(self.calls[0][1]['ordertype'], 'STOPLOSS_LIMIT')
+        self.assertEqual((self.calls[0][1]['tradingsymbol'], self.calls[0][1]['symboltoken']),
+                         ('INFY-EQ', '1594'))
         with self.reply({'status': False, 'message': 'no funds', 'data': None}):
             r = self.place()
         self.assertEqual((r.success, r.status, r.message), (False, 'FAILED', 'no funds'))
         with self.reply(TimeoutError('slow')):
             self.assertEqual(self.place().status, 'ERROR')
+
+    def test_unknown_symbol_is_refused_without_sending(self):
+        with self.reply({'status': True, 'data': {'orderid': '123'}}):
+            r = self.broker.place_order(OrderRequest('NOSUCH', 'NSE', 'BUY', 1, None))
+        self.assertEqual((r.success, r.status), (False, 'FAILED'))
+        self.assertIn('NOSUCH', r.message)
+        self.assertEqual(self.calls, [])
+
+    def test_ltp_and_tick_use_the_instrument(self):
+        with self.reply({'status': True, 'data': {'ltp': 1450.5}}):
+            self.assertEqual(self.broker.get_ltp('INFY', 'NSE'), 1450.5)
+        self.assertEqual(self.calls[0][1]['tradingsymbol'], 'INFY-EQ')
+        self.assertEqual(self.calls[0][1]['symboltoken'], '1594')
+        self.assertEqual(self.broker.tick_size('INFY', 'NSE'), 0.1)
 
     def test_order_status(self):
         rows = [{'orderid': '1', 'orderstatus': 'complete', 'filledshares': '5', 'averageprice': 101.5},

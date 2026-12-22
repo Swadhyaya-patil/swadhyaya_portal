@@ -57,7 +57,7 @@ If a change adds a database column, also run `docker compose run --rm web python
 
 **Models** (`app/models/`): import from the `app.models` package, which re-exports every model and enum. `trading.py` holds Recommendation, Order, Trade, UserPosition, Notification, AuditLog, PortfolioSnapshot and SchedulerJob. Status fields use Python `enum.Enum` with `db.Enum`.
 
-**Broker layer** (`app/brokers/`): `BrokerInterface` (ABC in `base.py`) takes and returns the dataclasses `OrderRequest`, `OrderResponse`, `Position` and `Holding`. `factory.get_broker(broker_account)` decrypts the Fernet-encrypted credentials stored on `BrokerAccount`, builds the broker class for `broker_account.broker_name`, calls `authenticate()`, and returns an authenticated instance. It needs a Flask app context because it reads `ENCRYPTION_KEY` from `current_app`. AngelOne (`angelone.py`, SmartAPI + TOTP) is the only broker implemented so far. To add a broker:
+**Broker layer** (`app/brokers/`): `BrokerInterface` (ABC in `base.py`) takes and returns the dataclasses `OrderRequest`, `OrderResponse`, `Position` and `Holding`. `factory.get_broker(broker_account)` decrypts the Fernet-encrypted credentials stored on `BrokerAccount`, builds the broker class for `broker_account.broker_name`, calls `authenticate()`, and returns an authenticated instance. It needs a Flask app context because it reads `ENCRYPTION_KEY` from `current_app`. AngelOne (`angelone.py`, SmartAPI + TOTP) is the only broker implemented so far. It resolves symbols through `instruments.py`: AngelOne's public scrip master is downloaded at most once a day (08:30 job, else on first use), reduced to NSE/BSE cash equities in `$INSTRUMENTS_CACHE_DIR` (default the temp dir), and maps `CROMPTON` to `CROMPTON-EQ` with token `17094` and its tick size (the master gives paise). An unknown symbol makes `place_order` return FAILED without sending anything. Stop-loss trigger and limit prices, and the trailing stop, are rounded down to the tick with `floor_to_tick`, because the exchange rejects other prices. To add a broker:
 1. Implement `BrokerInterface`.
 2. Add a value to the `BrokerName` enum in `models/broker_account.py`.
 3. Add a branch in `factory.get_broker`.
@@ -76,6 +76,7 @@ If a change adds a database column, also run `docker compose run --rm web python
 
 | Time | Task |
 |------|------|
+| 08:30 | load AngelOne instrument list |
 | 09:15 | morning trade execution |
 | every 5 min, 09:00–15:55 | TSL updates |
 | 16:00 | portfolio analysis |
