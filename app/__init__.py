@@ -73,8 +73,10 @@ def create_app(config_name=None):
     def load_user(user_id):
         return User.query.get(int(user_id))
 
-    # Health check endpoint
+    # Health check endpoint. Exempt from rate limits: Docker calls it every 30 s,
+    # which used up the default 50/hour and marked the container unhealthy.
     @app.route('/health')
+    @limiter.exempt
     def health():
         from flask import jsonify
         try:

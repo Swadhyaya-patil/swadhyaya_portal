@@ -14,6 +14,7 @@ from app.notifications.telegram import send_telegram_message
 from sqlalchemy.exc import IntegrityError
 from datetime import datetime, time as clock, timedelta, timezone
 from decimal import Decimal
+import os
 import uuid
 import time
 import logging
@@ -65,7 +66,14 @@ class MarketDataHandler:
 class RiskManager:
     """Validates trades against risk rules before execution."""
 
-    MIN_FUNDS_BUFFER = 5000   # keep at least ₹5000 free
+    @staticmethod
+    def min_funds_buffer() -> float:
+        """Rupees to keep free after an order: MIN_FUNDS_BUFFER in .env, default 0."""
+        try:
+            return max(0.0, float(os.environ.get('MIN_FUNDS_BUFFER') or 0))
+        except ValueError:
+            logger.warning("MIN_FUNDS_BUFFER is not a number; using 0")
+            return 0.0
 
     def __init__(self, broker):
         self.broker = broker
@@ -82,11 +90,17 @@ class RiskManager:
         """Returns (can_place, reason)."""
         try:
             funds = self.broker.get_funds()
-            available = funds.get('available_cash', 0)
+            # 'net' is what the broker shows as tradable. 'available_cash' leaves out
+            # same-day pay-ins, so a fresh top-up reads as ₹0 there.
+            available = funds.get('net') or funds.get('available_cash', 0)
             order_value = quantity * price
+            buffer = self.min_funds_buffer()
+            required = order_value + buffer
 
-            if available < order_value + self.MIN_FUNDS_BUFFER:
-                return False, f"Insufficient funds. Available: ₹{available:.2f}, Required: ₹{order_value:.2f}"
+            if available < required:
+                return False, (f"Insufficient funds. Available: ₹{available:.2f}, "
+                               f"Required: ₹{required:.2f} (order ₹{order_value:.2f} "
+                               f"+ buffer ₹{buffer:.2f})")
 
             return True, "OK"
         except Exception as e:

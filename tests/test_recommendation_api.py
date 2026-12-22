@@ -155,5 +155,47 @@ class PositionSizeTest(Base):
         self.assertEqual(Order.query.count(), 0)
 
 
+class FundsCheckTest(unittest.TestCase):
+    """RiskManager.can_place_order: reads 'net' funds, buffer from MIN_FUNDS_BUFFER."""
+
+    def check(self, funds, buffer=None, qty=1, price=226.5):
+        broker = MagicMock()
+        broker.get_funds.return_value = funds
+        env = {} if buffer is None else {'MIN_FUNDS_BUFFER': buffer}
+        with patch.dict(os.environ, env):
+            if buffer is None:
+                os.environ.pop('MIN_FUNDS_BUFFER', None)
+            return RiskManager(broker).can_place_order('CROMPTON', qty, price)
+
+    def test_fresh_pay_in_counts(self):
+        # AngelOne after a same-day top-up: availablecash 0, net 1000
+        ok, _ = self.check({'available_cash': 0.0, 'net': 1000.0})
+        self.assertTrue(ok)
+
+    def test_default_buffer_is_zero(self):
+        self.assertTrue(self.check({'net': 226.5})[0])
+        self.assertFalse(self.check({'net': 226.4})[0])
+
+    def test_buffer_from_env(self):
+        ok, reason = self.check({'net': 1000.0}, buffer='5000')
+        self.assertFalse(ok)
+        self.assertIn('Required: ₹5226.50', reason)
+        self.assertIn('buffer ₹5000.00', reason)
+        self.assertTrue(self.check({'net': 6000.0}, buffer='5000')[0])
+
+    def test_bad_buffer_means_zero(self):
+        self.assertTrue(self.check({'net': 1000.0}, buffer='abc')[0])
+
+    def test_falls_back_to_available_cash(self):
+        self.assertTrue(self.check({'available_cash': 1000.0})[0])
+        self.assertFalse(self.check({})[0])  # broker call failed
+
+
+class HealthRateLimitTest(Base):
+    def test_health_not_rate_limited(self):
+        codes = {self.client.get('/health').status_code for _ in range(60)}
+        self.assertEqual(codes, {200})
+
+
 if __name__ == '__main__':
     unittest.main()

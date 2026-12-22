@@ -34,6 +34,22 @@ There is no linter config or CI. `TestingConfig` (`config/settings.py`) uses in-
 - Flask-Migrate is set up, but there is no `migrations/` directory and `migrations/versions/*.py` is gitignored. Tables are created with `db.create_all()` in `manage.py init_db`. When adding a column to an existing table, also add it to `upgrade_db` in `manage.py`.
 - `docker-compose.yml` has no nginx service, though `docker/nginx/nginx.conf` exists and the README describes Nginx in front of the app.
 - Celery runs in the `Asia/Kolkata` timezone with `enable_utc=False`. Model timestamps use `datetime.utcnow()`.
+- The funds check (`RiskManager.can_place_order`) uses the broker's `net` balance, because AngelOne's `availablecash` is 0 for same-day pay-ins. It keeps `MIN_FUNDS_BUFFER` rupees free (env var, default 0), read on each check. Changing it in `.env` needs only `docker compose up -d --force-recreate worker beat`, not a rebuild.
+- `/health` is `@limiter.exempt`: Docker's 30-second health check used to exhaust the default 50/hour limit and mark `trading_web` unhealthy.
+
+## Deploying to production
+
+Production is the Hostinger VPS (`root@srv1411128`, checkout at `~/m-swadhyaya`). Despite the folder name, the VPS pulls from `github.com/Swadhyaya-patil/swadhyaya_portal`, branch `main`. In this local clone that repo is the remote `portal` and the branch `portal-main`; the remote `origin` (`m-swadhyaya`) is not deployed. Make changes on `portal-main`, run the tests, commit, then `git push portal portal-main:main`. The user runs these on the VPS:
+
+```bash
+cd ~/m-swadhyaya
+git pull                              # then check git log --oneline -1 matches the pushed commit
+docker compose up -d --build          # rebuilds web, worker, beat
+docker compose ps                     # trading_web should become (healthy) within about a minute
+docker compose logs --tail=30 web worker beat
+```
+
+If a change adds a database column, also run `docker compose run --rm web python manage.py upgrade_db` before `up -d`. Logs are only in Docker (`docker compose logs worker`), not journalctl or `logs/`. The 09:15 IST order run logs `Executing recommendation`, `Risk check failed` and `Morning trades completed: N orders placed`.
 
 ## Architecture
 
