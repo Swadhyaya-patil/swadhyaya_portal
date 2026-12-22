@@ -62,7 +62,7 @@ class BaseConfig:
     # Trading Settings
     MAX_ORDER_RETRY = 3
     ORDER_RETRY_DELAY = 5  # seconds
-    TSL_UPDATE_INTERVAL = 300  # 5 minutes in seconds
+    TSL_UPDATE_INTERVAL = 3600  # informational; the schedule is in tasks/celery_tasks.py
     MARKET_OPEN_HOUR = 9
     MARKET_OPEN_MINUTE = 15
     MARKET_CLOSE_HOUR = 15

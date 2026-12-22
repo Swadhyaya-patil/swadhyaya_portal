@@ -284,7 +284,7 @@ trade is skipped and recorded in the audit log.
 | Task | Schedule | Description |
 |------|----------|-------------|
 | `execute_morning_trades` | 09:15 Mon–Fri | Execute all published recommendations |
-| `update_all_trailing_stops` | Every 5min, 09:00–15:30 Mon–Fri | Update TSL for open trades |
+| `update_all_trailing_stops` | Hourly at :20, 09:20–15:20 Mon–Fri | Update TSL for open trades |
 | `run_portfolio_analysis` | 16:00 Mon–Fri | AI portfolio analysis for all users |
 | `reconcile_trades` | 18:00 Mon–Fri | Reconcile broker records with DB |
 

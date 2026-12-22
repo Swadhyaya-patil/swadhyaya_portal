@@ -84,6 +84,44 @@ class RiskManager:
             logger.warning("MIN_FUNDS_BUFFER is not a number; using 0")
             return 0.0
 
+    @staticmethod
+    def max_entry_premium_pct() -> float:
+        """How far above the entry price a buy may still go ahead: MAX_ENTRY_PREMIUM_PCT, default 2."""
+        try:
+            return max(0.0, float(os.environ.get('MAX_ENTRY_PREMIUM_PCT') or 2))
+        except ValueError:
+            logger.warning("MAX_ENTRY_PREMIUM_PCT is not a number; using 2")
+            return 2.0
+
+    @classmethod
+    def entry_check(cls, rec, ltp) -> tuple[bool, str]:
+        """
+        Is the live price still a sensible entry for this recommendation? Returns (ok, reason).
+        A skipped recommendation is tried again at the next morning run until it expires.
+        """
+        if not ltp:
+            return False, f"{rec.symbol}: no live price, so the entry can't be checked"
+        entry, stop, target = float(rec.entry_price), float(rec.stop_loss), float(rec.target_price)
+        if ltp <= stop:
+            return False, f"{rec.symbol} at ₹{ltp:.2f} is at or below the stop-loss ₹{stop:.2f}"
+        if ltp >= target:
+            return False, f"{rec.symbol} at ₹{ltp:.2f} is at or above the target ₹{target:.2f}"
+        max_pct = cls.max_entry_premium_pct()
+        if ltp > entry * (1 + max_pct / 100):
+            return False, (f"{rec.symbol} at ₹{ltp:.2f} is {(ltp / entry - 1) * 100:.1f}% above the "
+                           f"entry ₹{entry:.2f} (limit {max_pct:g}%)")
+        return True, "OK"
+
+    @staticmethod
+    def initial_stop(rec, buy_price: float) -> float:
+        """
+        First stop-loss for an actual buy price: the recommendation's risk percentage, applied to
+        the price paid, and never below the recommendation's own stop-loss.
+        """
+        entry, stop = float(rec.entry_price), float(rec.stop_loss)
+        risk = (entry - stop) / entry if entry > stop else 0
+        return max(stop, float(buy_price) * (1 - risk))
+
     def __init__(self, broker):
         self.broker = broker
 
@@ -238,10 +276,14 @@ class TradeExecutor:
             logger.info(f"Order already exists for user {user.id}, rec {recommendation.id}")
             return existing
 
-        # Get current LTP for market order validation
+        # A market order fills near the live price, so check, size and protect it at that price
         ltp = self.market_data.get_ltp(recommendation.symbol, recommendation.exchange)
-        # The order is a market order, so size and check it at the live price when there is one
-        price = ltp or float(recommendation.entry_price)
+        ok, reason = self.risk_manager.entry_check(recommendation, ltp)
+        if not ok:
+            logger.warning(f"Entry skipped for user {user.id}: {reason}")
+            self._log_audit(user.id, 'ENTRY_SKIPPED', reason)
+            return None
+        price = ltp
 
         quantity = self.risk_manager.position_size(user, price)
         if quantity < 1:
@@ -300,10 +342,11 @@ class TradeExecutor:
                 symbol=recommendation.symbol,
                 exchange=recommendation.exchange,
                 quantity=db_order.quantity,
-                buy_price=ltp or price,
-                current_tsl=float(recommendation.stop_loss),
+                buy_price=price,
+                # Reset to the actual fill price when the first stop-loss is placed
+                current_tsl=self.risk_manager.initial_stop(recommendation, price),
                 tsl_percentage=float(recommendation.trailing_stop_pct),
-                highest_price_seen=ltp or price,
+                highest_price_seen=price,
                 status=TradeStatus.OPEN
             )
             db.session.add(trade)
@@ -456,6 +499,12 @@ class TradeExecutor:
         if quantity < 1:
             return None
 
+        # First stop-loss, before any trailing: base it on the price actually paid
+        rec = db.session.get(Recommendation, trade.recommendation_id) if trade.recommendation_id else None
+        if not exits and trade.last_tsl_update is None and rec is not None:
+            trade.current_tsl = round(self.risk_manager.initial_stop(rec, float(trade.buy_price)), 2)
+            db.session.commit()
+
         # The exchange refuses prices that aren't a multiple of the stock's tick
         tick = self.risk_manager.tick_size(trade.symbol, trade.exchange)
         tsl_price = floor_to_tick(float(trade.current_tsl), tick)
@@ -516,7 +565,7 @@ class TradeExecutor:
     def update_trailing_stoploss(self, trade: Trade) -> bool:
         """
         Close the trade if its shares were sold. Otherwise keep a stop-loss in place and raise it
-        if the price has moved up. Called by scheduler every 5 minutes.
+        if the price has moved up. Called by the scheduler hourly (09:20 to 15:20).
         """
         trade_id = trade.id
         try:

@@ -35,6 +35,7 @@ There is no linter config or CI. `TestingConfig` (`config/settings.py`) uses in-
 - `docker-compose.yml` has no nginx service, though `docker/nginx/nginx.conf` exists and the README describes Nginx in front of the app.
 - Celery runs in the `Asia/Kolkata` timezone with `enable_utc=False`. Model timestamps use `datetime.utcnow()`.
 - The funds check (`RiskManager.can_place_order`) uses the broker's `net` balance, because AngelOne's `availablecash` is 0 for same-day pay-ins. It keeps `MIN_FUNDS_BUFFER` rupees free (env var, default 0), read on each check. Changing it in `.env` needs only `docker compose up -d --force-recreate worker beat`, not a rebuild.
+- Before buying, `RiskManager.entry_check` needs a live price that is above the stop-loss, below the target, and at most `MAX_ENTRY_PREMIUM_PCT` (env, default 2) above the entry; otherwise it logs `ENTRY_SKIPPED` and the 09:15 run tries again the next day. The first stop-loss is `RiskManager.initial_stop`: the recommendation's risk % applied to the actual fill price, never below the recommendation's stop. It is set in `_place_stoploss` when the trade has no exit orders and hasn't trailed yet.
 - `/health` is `@limiter.exempt`: Docker's 30-second health check used to exhaust the default 50/hour limit and mark `trading_web` unhealthy.
 
 ## Deploying to production
@@ -78,7 +79,7 @@ If a change adds a database column, also run `docker compose run --rm web python
 |------|------|
 | 08:30 | load AngelOne instrument list |
 | 09:15 | morning trade execution |
-| every 5 min, 09:00–15:55 | TSL updates |
+| hourly at :20, 09:20–15:20 | TSL updates |
 | 16:00 | portfolio analysis |
 | 18:00 | reconciliation |
 

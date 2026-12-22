@@ -35,10 +35,11 @@ def make_celery(app):
             'task': 'tasks.celery_tasks.execute_morning_trades',
             'schedule': crontab(hour=9, minute=15, day_of_week='1-5'),
         },
-        # Update TSL every 5 minutes during market hours
+        # Update TSL hourly during market hours: 09:20 (just after the 09:15 buys, and when
+        # the day's stop-loss orders are renewed) and then 10:20 ... 15:20
         'update-trailing-stoploss': {
             'task': 'tasks.celery_tasks.update_all_trailing_stops',
-            'schedule': crontab(minute='*/5', hour='9-15', day_of_week='1-5'),
+            'schedule': crontab(minute=20, hour='9-15', day_of_week='1-5'),
         },
         # Daily portfolio analysis at 4 PM
         'daily-portfolio-analysis': {

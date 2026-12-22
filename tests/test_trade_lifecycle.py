@@ -24,6 +24,7 @@ class FakeBroker:
     def __init__(self):
         self.book, self.requests, self.ltp, self.holdings = {}, {}, 100.0, 0
         self.tick = 0.05
+        self.fill_price = None
         self.buy_state = 'COMPLETE'
         self.next_response = None
         self.cancel_works = True
@@ -36,7 +37,7 @@ class FakeBroker:
         self.requests[oid] = req
         if req.order_type == 'BUY':
             filled = req.quantity if self.buy_state == 'COMPLETE' else 0
-            self.book[oid] = OrderState(self.buy_state, filled, self.ltp)
+            self.book[oid] = OrderState(self.buy_state, filled, self.fill_price or self.ltp)
         else:
             self.book[oid] = OrderState('OPEN', 0, None)
         return OrderResponse(True, oid, 'PLACED', 'ok')
@@ -132,6 +133,51 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(len(self.broker.sells()), 1)
         self.executor().execute_recommendation(self.rec, self.user)
         self.assertEqual(len(self.broker.requests), 2)  # not bought again either
+
+    def entry_skipped(self, ltp):
+        self.broker.ltp = ltp
+        self.assertIsNone(self.executor().execute_recommendation(self.rec, self.user))
+        self.assertEqual(self.broker.requests, {})
+        self.assertIn('ENTRY_SKIPPED', self.actions())
+
+    def test_no_buy_at_or_below_stop(self):
+        self.entry_skipped(90)
+
+    def test_no_buy_too_far_above_entry(self):
+        self.entry_skipped(102.5)  # entry 100, default limit 2%
+
+    def test_entry_limit_from_env(self):
+        with patch.dict(os.environ, {'MAX_ENTRY_PREMIUM_PCT': '5'}):
+            self.broker.ltp = 104
+            self.assertIsNotNone(self.buy())
+
+    def test_no_buy_without_live_price(self):
+        self.entry_skipped(None)
+
+    def test_skipped_entry_is_bought_next_time(self):
+        self.entry_skipped(103)
+        self.broker.ltp = 101
+        self.assertEqual(self.buy().quantity, 9)  # 10000 * 10% / 101
+
+    def test_first_stop_follows_the_buy_price(self):
+        self.broker.ltp = 101.5  # entry 100, stop 90: 10% risk
+        trade = self.buy()
+        sl = self.broker.requests[self.broker.sells()[0]]
+        self.assertEqual(sl.trigger_price, 91.35)  # 101.5 * 0.9, not 90
+        self.assertEqual(float(trade.current_tsl), 91.35)
+
+    def test_first_stop_never_below_recommendation_stop(self):
+        self.broker.ltp = 95
+        self.buy()
+        sl = self.broker.requests[self.broker.sells()[0]]
+        self.assertEqual(sl.trigger_price, 90.0)  # 95 * 0.9 = 85.5 is below the stop
+
+    def test_first_stop_uses_the_fill_not_the_quote(self):
+        self.broker.ltp = 100
+        self.broker.fill_price = 101  # market order filled above the quote
+        trade = self.buy()
+        self.assertEqual(float(trade.buy_price), 101)
+        self.assertEqual(float(trade.current_tsl), 90.9)
 
     def test_stoploss_prices_are_whole_ticks(self):
         self.broker.tick = 1.0

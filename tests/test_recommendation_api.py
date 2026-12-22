@@ -146,13 +146,13 @@ class PositionSizeTest(Base):
         return [c.args[0].quantity for c in broker.place_order.call_args_list]
 
     def test_orders_use_the_limit_at_the_live_price(self):
-        self.assertEqual(self.buy(100000, 10, ltp=1500), [6, 6])  # buy, then stop-loss
+        self.assertEqual(self.buy(100000, 10, ltp=1470), [6, 6])  # buy, then stop-loss
 
     def test_default_is_one_share(self):
-        self.assertEqual(self.buy(None, None, ltp=1500), [1, 1])
+        self.assertEqual(self.buy(None, None, ltp=1470), [1, 1])
 
     def test_skips_when_one_share_is_over_the_limit(self):
-        self.assertEqual(self.buy(10000, 10, ltp=1500), [])
+        self.assertEqual(self.buy(10000, 10, ltp=1470), [])
         self.assertEqual(Order.query.count(), 0)
 
 
