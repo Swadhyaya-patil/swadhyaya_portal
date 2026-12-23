@@ -23,6 +23,13 @@ class AngelOneBroker(BrokerInterface):
 
     BASE_URL = 'https://apiconnect.angelbroking.com'
 
+    # Refusals that retrying a few seconds later can't fix
+    PERMANENT_REFUSALS = {
+        'AB4036',  # stock is on the exchange's cautionary list
+        'AG7002',  # the server's IP isn't registered with AngelOne
+        'AG8004',  # invalid API key
+    }
+
     def __init__(self, api_key: str, client_id: str, password: str, totp_secret: str):
         self.api_key = api_key
         self.client_id = client_id
@@ -71,7 +78,7 @@ class AngelOneBroker(BrokerInterface):
             instrument = self._instrument(order.symbol, order.exchange)
         except Exception as e:
             logger.error(f"AngelOne place_order not sent: {e}")
-            return OrderResponse(False, None, 'FAILED', str(e))
+            return OrderResponse(False, None, 'FAILED', str(e), retryable=False)
         try:
             # Map product types
             product_map = {
@@ -122,12 +129,15 @@ class AngelOneBroker(BrokerInterface):
                     raw_response=response
                 )
             else:
+                code = response.get('errorCode') or response.get('errorcode') or ''
+                message = response.get('message') or 'Unknown error'
                 return OrderResponse(
                     success=False,
                     broker_order_id=None,
                     status='FAILED',
-                    message=response.get('message', 'Unknown error'),
-                    raw_response=response
+                    message=f"{message} ({code})" if code else message,
+                    raw_response=response,
+                    retryable=code not in self.PERMANENT_REFUSALS
                 )
         except Exception as e:
             logger.exception(f"AngelOne place_order error: {e}")

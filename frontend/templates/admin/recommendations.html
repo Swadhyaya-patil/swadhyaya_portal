@@ -37,6 +37,7 @@
                         <a href="{{ url_for('admin.edit_recommendation', rec_id=rec.id) }}" class="btn btn-sm btn-quiet">Edit</a>
                         {{ action('admin.delete_recommendation', rec, 'Delete', 'btn-stop', 'Delete the ' ~ rec.symbol ~ ' draft?') }}
                         {% elif rec.status.value == 'published' %}
+                        {{ action('admin.unpublish_recommendation', rec, 'Unpublish', 'btn-quiet', 'Unpublish ' ~ rec.symbol ~ '? It goes back to draft and will not be bought until you publish it again. Open trades stay open.') }}
                         {{ action('admin.cancel_recommendation', rec, 'Cancel', 'btn-stop', 'Cancel ' ~ rec.symbol ~ '? No new trades will be placed for it. Open trades stay open.') }}
                         {% endif %}
                         </div>

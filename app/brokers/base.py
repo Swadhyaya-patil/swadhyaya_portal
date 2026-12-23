@@ -30,6 +30,7 @@ class OrderResponse:
     status: str
     message: str
     raw_response: Dict = None
+    retryable: bool = True   # False: refused for a reason that won't change within seconds
 
 
 @dataclass

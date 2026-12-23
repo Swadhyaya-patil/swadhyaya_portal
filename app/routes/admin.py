@@ -172,6 +172,29 @@ def cancel_recommendation(rec_id):
     return redirect(url_for('admin.recommendations'))
 
 
+@admin_bp.route('/recommendations/<int:rec_id>/unpublish', methods=['POST'])
+@login_required
+@admin_required
+def unpublish_recommendation(rec_id):
+    """Move a published recommendation back to draft: the 09:15 run stops buying it, and it can
+    be edited and published again later. Trades already open for it keep their stop-loss."""
+    rec = Recommendation.query.get_or_404(rec_id)
+
+    if rec.status != RecommendationStatus.PUBLISHED:
+        flash('Only a published recommendation can be unpublished.', 'warning')
+        return redirect(url_for('admin.recommendations'))
+
+    rec.status = RecommendationStatus.DRAFT
+    log = AuditLog(user_id=current_user.id, action='RECOMMENDATION_UNPUBLISHED',
+                   entity_type='Recommendation', entity_id=rec.id,
+                   ip_address=request.remote_addr)
+    db.session.add(log)
+    db.session.commit()
+    flash(f'{rec.symbol} is back in draft. It will not be bought until you publish it again. '
+          f'Open trades are not affected.', 'info')
+    return redirect(url_for('admin.recommendations'))
+
+
 @admin_bp.route('/recommendations/<int:rec_id>/delete', methods=['POST'])
 @login_required
 @admin_required

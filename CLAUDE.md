@@ -36,6 +36,8 @@ There is no linter config or CI. `TestingConfig` (`config/settings.py`) uses in-
 - Celery runs in the `Asia/Kolkata` timezone with `enable_utc=False`. Model timestamps use `datetime.utcnow()`.
 - The funds check (`RiskManager.can_place_order`) uses the broker's `net` balance, because AngelOne's `availablecash` is 0 for same-day pay-ins. It keeps `MIN_FUNDS_BUFFER` rupees free (env var, default 0), read on each check. Changing it in `.env` needs only `docker compose up -d --force-recreate worker beat`, not a rebuild.
 - Before buying, `RiskManager.entry_check` needs a live price that is above the stop-loss, below the target, and at most `MAX_ENTRY_PREMIUM_PCT` (env, default 2) above the entry; otherwise it logs `ENTRY_SKIPPED` and the 09:15 run tries again the next day. The first stop-loss is `RiskManager.initial_stop`: the recommendation's risk % applied to the actual fill price, never below the recommendation's stop. It is set in `_place_stoploss` when the trade has no exit orders and hasn't trailed yet.
+- Broker refusals: `OrderResponse.retryable=False` (AngelOne `PERMANENT_REFUSALS`: AB4036 cautionary stock, AG7002 unregistered IP, AG8004 bad API key; or an unknown symbol) stops `place_with_retry` after one attempt. A refused or unconfirmed buy sends the user a Telegram alert. AngelOne error replies may carry `success`/`errorCode` instead of `status`/`errorcode`.
+- Admin can **Unpublish** a published recommendation (back to DRAFT: no more 09:15 buys, editable, can be republished) or **Cancel** it (final). Neither touches open trades.
 - `/health` is `@limiter.exempt`: Docker's 30-second health check used to exhaust the default 50/hour limit and mark `trading_web` unhealthy.
 
 ## Deploying to production

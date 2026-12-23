@@ -119,6 +119,22 @@ class AllocationTest(Base):
         self.client.post(url, data=self.payload(exchange='BSE', target_price=1600))
         self.assertEqual((rec.exchange, float(rec.target_price)), ('BSE', 1600))
 
+    def test_unpublish_returns_to_draft(self):
+        self.client.post('/admin/recommendations/new', data=self.payload())
+        rec = Recommendation.query.one()
+        url = f'/admin/recommendations/{rec.id}/unpublish'
+        self.client.post(url)
+        self.assertEqual(rec.status, RecommendationStatus.DRAFT)  # a draft can't be unpublished
+        with patch('app.routes.admin.send_group_recommendation', return_value=True):
+            self.client.post(f'/admin/recommendations/{rec.id}/publish')
+        self.assertEqual(rec.status, RecommendationStatus.PUBLISHED)
+        self.assertIn('Unpublish', self.client.get('/admin/recommendations').text)
+        r = self.client.post(url, follow_redirects=True)
+        self.assertEqual(rec.status, RecommendationStatus.DRAFT)
+        self.assertIn('back in draft', r.text)
+        self.assertEqual(AuditLog.query.filter_by(action='RECOMMENDATION_UNPUBLISHED').count(), 1)
+        self.assertEqual(self.client.get(f'/admin/recommendations/{rec.id}/edit').status_code, 200)
+
 
 class PositionSizeTest(Base):
     def test_size(self):

@@ -248,6 +248,8 @@ class OrderManager:
 
             db.session.commit()
             logger.warning(f"Order attempt {attempt+1} refused: {response.message}")
+            if not response.retryable:
+                break
             if attempt < self.MAX_RETRIES - 1:
                 time.sleep(self.RETRY_DELAY * (2 ** attempt))
 
@@ -352,6 +354,15 @@ class TradeExecutor:
 
         # Execute with retry
         db_order = self.order_manager.place_with_retry(order_request, db_order)
+
+        if db_order.status == OrderStatus.FAILED:
+            self._notify(user, f"⚠️ *Buy refused*\nStock: `{recommendation.symbol}`\n"
+                               f"Reason: {db_order.error_message}\n"
+                               f"It will be tried again at the next 9:15 run while the "
+                               f"recommendation is published.")
+        elif db_order.status == OrderStatus.PENDING:
+            self._notify(user, f"⚠️ *Buy not confirmed*\nStock: `{recommendation.symbol}`\n"
+                               f"Check your broker's order book: {db_order.error_message}")
 
         if db_order.status == OrderStatus.PLACED:
             # Create trade record

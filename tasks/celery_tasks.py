@@ -80,7 +80,7 @@ def register_tasks(celery):
     def execute_morning_trades(self):
         """Execute all pending recommendations for active auto-trading users."""
         from app import db
-        from app.models import Recommendation, RecommendationStatus, User, BrokerAccount
+        from app.models import Recommendation, RecommendationStatus, User, BrokerAccount, OrderStatus
         from app.services.trade_engine import TradeExecutor
         from app.models.trading import SchedulerJob
         from datetime import datetime, date
@@ -98,7 +98,7 @@ def register_tasks(celery):
             ).all()
 
             users_processed = 0
-            orders_placed = 0
+            orders_placed = refused = skipped = 0
 
             for rec in recommendations:
                 # Find all auto-trading users with active broker accounts
@@ -120,8 +120,12 @@ def register_tasks(celery):
                     try:
                         executor = TradeExecutor(broker_account)
                         order = executor.execute_recommendation(rec, user)
-                        if order:
-                            orders_placed += 1
+                        if order is None:
+                            skipped += 1
+                        elif order.status == OrderStatus.FAILED:
+                            refused += 1
+                        elif order.placed_at and order.placed_at >= job.started_at:
+                            orders_placed += 1  # not an order from an earlier run
                     except Exception as e:
                         logger.exception(f"Trade execution failed for user {user.id}, rec {rec.id}: {e}")
 
@@ -129,9 +133,11 @@ def register_tasks(celery):
 
             job.status = 'completed'
             job.completed_at = datetime.utcnow()
-            job.result = {'users_processed': users_processed, 'orders_placed': orders_placed}
+            job.result = {'users_processed': users_processed, 'orders_placed': orders_placed,
+                          'refused': refused, 'skipped': skipped}
             db.session.commit()
-            logger.info(f"Morning trades completed: {orders_placed} orders placed")
+            logger.info(f"Morning trades completed: {orders_placed} placed, {refused} refused "
+                        f"by the broker, {skipped} skipped")
 
         except Exception as e:
             job.status = 'failed'

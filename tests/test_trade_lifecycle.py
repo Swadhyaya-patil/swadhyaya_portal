@@ -300,6 +300,45 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIn('ORDER_UNCONFIRMED', self.actions())
 
+    def test_permanent_refusal_is_not_retried_and_alerts(self):
+        self.broker.next_response = OrderResponse(
+            False, None, 'FAILED', 'cautionary listing (AB4036)', retryable=False)
+        order = self.executor().execute_recommendation(self.rec, self.user)
+        self.assertEqual((order.status, order.retry_count), (OrderStatus.FAILED, 1))
+        note = Notification.query.one().message
+        self.assertIn('Buy refused', note)
+        self.assertIn('AB4036', note)
+        self.assertIsNone(Trade.query.first())
+
+    def test_other_refusals_are_retried(self):
+        self.broker.next_response = OrderResponse(False, None, 'FAILED', 'try later')
+        order = self.executor().execute_recommendation(self.rec, self.user)
+        self.assertEqual((order.status, order.retry_count), (OrderStatus.FAILED, 3))
+
+    def test_morning_run_counts_only_new_orders(self):
+        from celery import Celery
+        from tasks.celery_tasks import register_tasks
+        from app.models import RecommendationStatus
+        from app.models.trading import SchedulerJob
+        db.session.add(BrokerAccount(user_id=self.user.id, broker_name=BrokerName.ANGELONE,
+                                     client_id='x', is_active=True, is_verified=True))
+        self.user.auto_trading_enabled = True
+        self.rec.status = RecommendationStatus.PUBLISHED
+        self.rec.expiry_date = datetime.now() + timedelta(days=3)
+        db.session.commit()
+        _, morning, _, _, _ = register_tasks(Celery(set_as_current=False))
+
+        def result():
+            return SchedulerJob.query.order_by(SchedulerJob.id.desc()).first().result
+        self.broker.next_response = OrderResponse(False, None, 'FAILED', 'x (AB4036)', retryable=False)
+        morning.run()
+        self.assertEqual(result(), {'users_processed': 1, 'orders_placed': 0, 'refused': 1, 'skipped': 0})
+        self.broker.next_response = None
+        morning.run()
+        self.assertEqual(result()['orders_placed'], 1)
+        morning.run()  # already bought: not counted again
+        self.assertEqual(result()['orders_placed'], 0)
+
     def test_refused_stoploss_gives_up_and_alerts(self):
         trade = self.buy()
         self.broker.book[self.broker.sells()[0]].status = 'REJECTED'
@@ -384,7 +423,11 @@ class AngelOneTest(unittest.TestCase):
                          ('INFY-EQ', '1594'))
         with self.reply({'status': False, 'message': 'no funds', 'data': None}):
             r = self.place()
-        self.assertEqual((r.success, r.status, r.message), (False, 'FAILED', 'no funds'))
+        self.assertEqual((r.success, r.status, r.message, r.retryable), (False, 'FAILED', 'no funds', True))
+        for code in ('AB4036', 'AG7002', 'AG8004'):
+            with self.reply({'success': False, 'message': 'refused', 'errorCode': code, 'data': ''}):
+                r = self.place()
+            self.assertEqual((r.status, r.message, r.retryable), ('FAILED', f'refused ({code})', False))
         with self.reply(TimeoutError('slow')):
             self.assertEqual(self.place().status, 'ERROR')
 
