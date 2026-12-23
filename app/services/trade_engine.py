@@ -38,6 +38,12 @@ def floor_to_tick(price: float, tick: float) -> float:
     return float((Decimal(str(price)) / step).to_integral_value(rounding=ROUND_FLOOR) * step)
 
 
+def broker_error(broker):
+    """The broker's reason for its last refused data call, if it keeps one."""
+    error = getattr(broker, 'last_error', None)
+    return error if isinstance(error, str) else None
+
+
 def ist_now() -> datetime:
     return datetime.now(IST)
 
@@ -55,6 +61,9 @@ def created_today(row) -> bool:
 class MarketDataHandler:
     """Handles LTP fetching with caching."""
 
+    ATTEMPTS = 3
+    RETRY_DELAY = 2  # seconds
+
     def __init__(self, broker):
         self.broker = broker
         self._cache = {}
@@ -66,7 +75,13 @@ class MarketDataHandler:
         if cached and (time.time() - cached['ts']) < self._cache_ttl:
             return cached['price']
 
-        price = self.broker.get_ltp(symbol, exchange)
+        price = None
+        for attempt in range(self.ATTEMPTS):  # one bad reply shouldn't skip a whole day
+            if attempt:
+                time.sleep(self.RETRY_DELAY)
+            price = self.broker.get_ltp(symbol, exchange)
+            if price:
+                break
         if price:
             self._cache[cache_key] = {'price': price, 'ts': time.time()}
         return price or 0.0
@@ -137,6 +152,9 @@ class RiskManager:
         """Returns (can_place, reason)."""
         try:
             funds = self.broker.get_funds()
+            if not funds:
+                why = broker_error(self.broker) or 'no reply'
+                return False, f"Could not read funds from the broker: {why}"
             # 'net' is what the broker shows as tradable. 'available_cash' leaves out
             # same-day pay-ins, so a fresh top-up reads as ₹0 there.
             available = funds.get('net') or funds.get('available_cash', 0)
@@ -279,6 +297,8 @@ class TradeExecutor:
         # A market order fills near the live price, so check, size and protect it at that price
         ltp = self.market_data.get_ltp(recommendation.symbol, recommendation.exchange)
         ok, reason = self.risk_manager.entry_check(recommendation, ltp)
+        if not ok and not ltp and broker_error(self.broker):
+            reason += f" (AngelOne: {broker_error(self.broker)})"
         if not ok:
             logger.warning(f"Entry skipped for user {user.id}: {reason}")
             self._log_audit(user.id, 'ENTRY_SKIPPED', reason)

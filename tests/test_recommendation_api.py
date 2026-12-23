@@ -189,7 +189,9 @@ class FundsCheckTest(unittest.TestCase):
 
     def test_falls_back_to_available_cash(self):
         self.assertTrue(self.check({'available_cash': 1000.0})[0])
-        self.assertFalse(self.check({})[0])  # broker call failed
+        ok, reason = self.check({})  # broker call failed
+        self.assertFalse(ok)
+        self.assertIn('Could not read funds', reason)
 
 
 class HealthRateLimitTest(Base):

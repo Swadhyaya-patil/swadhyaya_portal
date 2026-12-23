@@ -154,6 +154,18 @@ class LifecycleTest(unittest.TestCase):
     def test_no_buy_without_live_price(self):
         self.entry_skipped(None)
 
+    def test_skip_note_carries_the_broker_reason(self):
+        self.broker.last_error = 'Invalid API Key (AG8004)'
+        self.entry_skipped(None)
+        note = AuditLog.query.filter_by(action='ENTRY_SKIPPED').one().details['message']
+        self.assertIn('no live price', note)
+        self.assertIn('AngelOne: Invalid API Key (AG8004)', note)
+
+    def test_price_is_retried_before_skipping(self):
+        replies = iter([None, None, 101.0])
+        with patch.object(self.broker, 'get_ltp', lambda s, e: next(replies)):
+            self.assertIsNotNone(self.buy())
+
     def test_skipped_entry_is_bought_next_time(self):
         self.entry_skipped(103)
         self.broker.ltp = 101
@@ -382,6 +394,16 @@ class AngelOneTest(unittest.TestCase):
         self.assertEqual((r.success, r.status), (False, 'FAILED'))
         self.assertIn('NOSUCH', r.message)
         self.assertEqual(self.calls, [])
+
+    def test_refused_data_call_keeps_the_reason(self):
+        # AngelOne's error replies say success: false and have no status key
+        with self.reply({'success': False, 'message': 'Invalid API Key', 'errorCode': 'AG8004', 'data': ''}):
+            self.assertIsNone(self.broker.get_ltp('INFY', 'NSE'))
+            self.assertEqual(self.broker.last_error, 'Invalid API Key (AG8004)')
+            self.assertEqual(self.broker.get_funds(), {})
+        with self.reply({'status': True, 'data': {'ltp': 10.0}}):
+            self.assertEqual(self.broker.get_ltp('INFY', 'NSE'), 10.0)
+        self.assertIsNone(self.broker.last_error)
 
     def test_ltp_and_tick_use_the_instrument(self):
         with self.reply({'status': True, 'data': {'ltp': 1450.5}}):

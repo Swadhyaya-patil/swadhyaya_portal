@@ -32,6 +32,7 @@ class AngelOneBroker(BrokerInterface):
         self.access_token = None
         self.feed_token = None
         self._authenticated = False
+        self.last_error = None  # AngelOne's reason for the last refused data call
 
     def authenticate(self) -> bool:
         """Authenticate with AngelOne SmartAPI."""
@@ -260,9 +261,12 @@ class AngelOneBroker(BrokerInterface):
             instrument = self._instrument(symbol, exchange)
             data = self.smart_api.ltpData(exchange, instrument.tradingsymbol, instrument.token)
             if data.get('status') and data.get('data'):
+                self.last_error = None
                 return float(data['data'].get('ltp', 0))
+            self._refused('get_ltp', data)
             return None
         except Exception as e:
+            self.last_error = str(e)
             logger.exception(f"AngelOne get_ltp error: {e}")
             return None
 
@@ -271,16 +275,27 @@ class AngelOneBroker(BrokerInterface):
         try:
             response = self.smart_api.rmsLimit()
             if response.get('status') and response.get('data'):
+                self.last_error = None
                 d = response['data']
                 return {
                     'available_cash': float(d.get('availablecash', 0)),
                     'used_margin': float(d.get('utilisedmargin', 0)),
                     'net': float(d.get('net', 0))
                 }
+            self._refused('get_funds', response)
             return {}
         except Exception as e:
+            self.last_error = str(e)
             logger.exception(f"AngelOne get_funds error: {e}")
             return {}
+
+    def _refused(self, call: str, response) -> None:
+        """Keep and log AngelOne's reason. Error replies may say success: false instead of status."""
+        response = response if isinstance(response, dict) else {}
+        message = response.get('message') or 'no data'
+        code = response.get('errorCode') or response.get('errorcode')
+        self.last_error = f"{message} ({code})" if code else message
+        logger.warning(f"AngelOne {call} refused: {self.last_error}")
 
     def tick_size(self, symbol: str, exchange: str) -> float:
         """The stock's price step from AngelOne's scrip master (e.g. 0.01, 0.10, 5.00)."""
